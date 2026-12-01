@@ -9,7 +9,7 @@
 #
 # 流程分两段，职责严格分离：
 #   1. build      只做交叉编译（ubuntu-latest 矩阵），上传裸二进制 binaries-<target>
-#   2. package-*  只做打包，下载 binaries-* 后生成安装包，不再触发 cargo/meson 编译
+#   2. package-*  只做打包，下载 binaries-* 后生成安装包，不再触发 cargo 编译
 #      同架构打包任务运行在对应架构 runner（amd64 → ubuntu-latest，
 #      arm64 → ubuntu-24.04-arm），避免交叉打包的依赖解析问题
 # 推送 v* 标签且全部通过后，release 仅汇总 packages-* 产物并创建 GitHub Release。

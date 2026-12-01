@@ -36,11 +36,19 @@ cleanup:
   - "*.a"
 modules:
   - name: fftps
-    buildsystem: meson
-    builddir: true
-    config-opts:
-      - "-Dprofile=release"
-      - "-Dflatpak=true"
+    buildsystem: simple
+    build-commands:
+      # 标准 cargo 构建；cargo-sources.json 提供离线 vendored crates
+      - cargo build --release --locked --offline
+      - install -Dm755 target/release/fftpd /app/bin/fftpd
+      - install -Dm755 target/release/fftp-http /app/bin/fftp-http
+      - install -Dm755 deploy/flatpak/fftp-http-launch.sh /app/bin/fftp-http-launch
+      - install -Dm644 deploy/flatpak/org.fftps.Fftps.desktop /app/share/applications/org.fftps.Fftps.desktop
+      - install -Dm644 deploy/flatpak/org.fftps.Fftps.metainfo.xml /app/share/metainfo/org.fftps.Fftps.metainfo.xml
+      - install -Dm644 deploy/common/fftps.svg /app/share/icons/hicolor/scalable/apps/org.fftps.Fftps.svg
+      - install -Dm644 deploy/common/fftps.svg /app/share/pixmaps/fftps.svg
+      - install -Dm644 deploy/common/config.toml /app/share/fftpd/config.toml
+      - install -Dm644 deploy/common/fftp-http.toml /app/share/fftpd/fftp-http.toml
     build-options:
       # rust SDK 扩展提供 cargo/rustc
       append-path: /usr/lib/sdk/rust-stable/bin

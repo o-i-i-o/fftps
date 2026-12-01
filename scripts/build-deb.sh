@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# fftps DEB 打包入口（debhelper + meson 构建链）
+# fftps DEB 打包入口（debhelper + cargo 构建链）
 #
-# 构建链：本脚本 → dpkg-buildpackage → debian/rules (dh) → meson（触发 cargo）
+# 构建链：本脚本 → dpkg-buildpackage → debian/rules (dh) → cargo build
 # 产出统一放到 dist/：
 #   dist/fftps_<version>_<amd64|arm64>.deb
 #
 # 版本单一来源仍是 Cargo.toml（[workspace.package].version）：
 # 本脚本负责把 Cargo.toml 版本同步进 debian/changelog 顶层条目。
 #
-# 交叉构建（-a arm64）：经 dpkg-buildpackage -a arm64 走 dh → meson cross，
-# cargo 目标由 debian/rules 自动传给 meson；cargo-zigbuild + zig 可用时优先
-# 使用，否则需自备 aarch64 交叉连接器。
+# 交叉构建（-a arm64）：经 dpkg-buildpackage -a arm64 走 dh → cargo cross，
+# cargo 目标由 debian/rules 按 DEB_HOST_ARCH 选择；连接器与 rust 标准库
+# 目标需自备（rustup target add / 交叉工具链）。
 #
 # 预编译模式（-b/--bin-dir，CI 打包阶段使用）：直接复用 dist/<rust-target> 下
-# 已交叉编译的 fftpd / fftp-http，跳过 cargo/meson 编译，只做安装与压制。
+# 已交叉编译的 fftpd / fftp-http，跳过 cargo 编译，只做安装与压制。
 #
 # 示例:
 #   ./scripts/build-deb.sh                       # 当前架构（源码构建）
@@ -41,7 +41,7 @@ show_help() {
 
 选项:
     -a, --arch ARCH     目标架构 (amd64, arm64, all) [默认: 自动检测]
-    -b, --bin-dir DIR   复用预编译产物目录（跳过 cargo/meson 编译）
+    -b, --bin-dir DIR   复用预编译产物目录（跳过 cargo 编译）
     -o, --output DIR    产物输出目录 [默认: dist]
     -n, --no-lintian    跳过 lintian 检查
     -h, --help          显示此帮助
@@ -85,16 +85,16 @@ fi
 check_dependencies() {
     local missing=()
     local deps=(dpkg-buildpackage dpkg-parsechangelog)
-    # 预编译模式只做安装与压制，不需要 cargo/meson
+    # 预编译模式只做安装与压制，不需要 cargo
     if [ -z "$BIN_DIR" ]; then
-        deps+=(cargo meson)
+        deps+=(cargo)
     fi
     for dep in "${deps[@]}"; do
         command -v "$dep" &> /dev/null || missing+=("$dep")
     done
     if [ ${#missing[@]} -gt 0 ]; then
         log_error "缺少必要的依赖: ${missing[*]}"
-        log_info "需要: debhelper(>=13)、dpkg-dev；源码构建另需 meson、cargo/rustc"
+        log_info "需要: debhelper(>=13)、dpkg-dev；源码构建另需 cargo/rustc"
         exit 1
     fi
 }
@@ -117,7 +117,7 @@ check_prebuilt() {
             exit 1
         fi
     done
-    log_info "预编译模式: ${BIN_DIR}（跳过 cargo/meson 编译）"
+    log_info "预编译模式: ${BIN_DIR}（跳过 cargo 编译）"
 }
 
 detect_arch() {
@@ -150,7 +150,7 @@ build_one() {
     if [ -n "$BIN_DIR" ]; then
         log_info "DEB 打包（预编译产物）: ${arch}"
     else
-        log_info "DEB 打包（debhelper + meson）: ${arch}"
+        log_info "DEB 打包（debhelper + cargo）: ${arch}"
     fi
     echo "========================================"
 
@@ -162,17 +162,16 @@ build_one() {
     fi
 
     if [ -n "$BIN_DIR" ]; then
-        # 预编译模式：源码构建依赖（cargo/rustc/meson）无需安装
+        # 预编译模式：源码构建依赖（cargo/rustc）无需安装
         dpkg_args+=(-d)
     elif ! (cd "$PROJECT_DIR" && dpkg-checkbuilddeps ${dpkg_arch:+-a "$dpkg_arch"} 2> /dev/null); then
         # rustup 直装的 cargo/rustc 不在 dpkg 数据库里，dpkg-checkbuilddeps 会误报；
         # 关键工具实际都在 PATH 时降级跳过依赖检查（-d），否则如实失败
-        if command -v cargo > /dev/null 2>&1 && command -v rustc > /dev/null 2>&1 \
-            && command -v meson > /dev/null 2>&1; then
+        if command -v cargo > /dev/null 2>&1 && command -v rustc > /dev/null 2>&1; then
             log_warning "Build-Depends 未全部以 deb 包形式安装，但工具链在 PATH 中可用，跳过依赖检查（-d）"
             dpkg_args+=(-d)
         else
-            log_error "构建依赖不满足且工具链缺失，请安装: debhelper(>=13) meson cargo rustc"
+            log_error "构建依赖不满足且工具链缺失，请安装: debhelper(>=13) cargo rustc"
             exit 1
         fi
     fi

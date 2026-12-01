@@ -1,19 +1,17 @@
 #!/usr/bin/make -f
-# fftps debhelper + meson 打包规则
+# fftps debhelper + cargo 打包规则
 #
-# 构建链：dpkg-buildpackage → dh → meson（custom_target 触发 cargo）→ 产物按
-# meson.build 安装清单落入 debian/fftps/，再由 dh 压制为 deb。
-# 二进制仅 cargo 编译产物，因此无需语言编译器参与 meson 的 host 检查。
+# 构建链：dpkg-buildpackage → dh → cargo build → 产物按本文件安装清单落入
+# debian/fftps/，再由 dh 压制为 deb。
 #
-# 交叉构建（-a arm64）：dh 自动生成 meson cross file；本文件把 cargo 目标
-# 传递给 meson（build-aux/cargo-build.sh 优先使用 cargo-zigbuild 交叉）。
-# 注意：cargo 目标的连接器/工具链需自备（zig 或 aarch64-linux-gnu-gcc 等）。
+# 交叉构建（-a arm64）：按 DEB_HOST_ARCH 选择 cargo 目标三元组；连接器与
+# rust 标准库目标需自备（rustup target add / 交叉工具链）。
 #
 # 预编译模式（CI 打包阶段）：设置 FFTPS_PREBUILT_DIR 时跳过编译，仅安装
-# scripts/build.sh 产出的二进制（见文件末尾分支）。
+# scripts/build.sh 产出的二进制。
 
 %:
-	dh $@ --buildsystem=meson
+	dh $@
 
 # dpkg-source 为可复现构建把 HOME 重定向到 debian/.debhelper/generated/_source/home，
 # rustup 会因此丢失默认 toolchain；显式固定工具链根目录（环境已设置则尊重原值）
@@ -27,45 +25,68 @@ endif
 
 # noopt（如 DEB_BUILD_OPTIONS=noopt）走 cargo dev profile，便于快速打包验证
 ifneq (,$(filter noopt,$(DEB_BUILD_OPTIONS)))
-MESON_PROFILE := -Dprofile=debug
+CARGO_BUILD_FLAGS :=
+CARGO_PROFILE_DIR := debug
 else
-MESON_PROFILE := -Dprofile=release
+CARGO_BUILD_FLAGS := --release
+CARGO_PROFILE_DIR := release
 endif
 
 # 仅交叉构建时设置 cargo 目标三元组
+CARGO_TARGET_FLAGS :=
+CARGO_BIN_DIR := target/$(CARGO_PROFILE_DIR)
 ifneq ($(DEB_HOST_ARCH),$(DEB_BUILD_ARCH))
 ifeq ($(DEB_HOST_ARCH),arm64)
-MESON_CARGO_TARGET := -Dcargo_target=aarch64-unknown-linux-gnu
+RUST_TARGET := aarch64-unknown-linux-gnu
 else ifeq ($(DEB_HOST_ARCH),amd64)
-MESON_CARGO_TARGET := -Dcargo_target=x86_64-unknown-linux-gnu
+RUST_TARGET := x86_64-unknown-linux-gnu
+endif
+ifneq ($(RUST_TARGET),)
+CARGO_TARGET_FLAGS := --target $(RUST_TARGET)
+CARGO_BIN_DIR := target/$(RUST_TARGET)/$(CARGO_PROFILE_DIR)
 endif
 endif
 
-# CI 打包阶段复用交叉编译产物：设置 FFTPS_PREBUILT_DIR（指向 dist/<rust-target>）
-# 时只做安装，不触发 cargo/meson 编译或测试；deploy/ 静态物料仍按 meson 安装
-# 清单落位（与源码构建结果一致）。二进制已由 cargo release profile strip。
+# 预编译模式直接引用 dist/<rust-target>；源码模式引用 cargo 产物目录
+FFTPS_BIN_DIR := $(if $(FFTPS_PREBUILT_DIR),$(FFTPS_PREBUILT_DIR),$(CARGO_BIN_DIR))
+
+override_dh_auto_configure:
+	@:
+
 ifneq ($(FFTPS_PREBUILT_DIR),)
 override_dh_auto_clean:
-override_dh_auto_configure:
+	@:
 override_dh_auto_build:
+	@:
 override_dh_auto_test:
-override_dh_auto_install:
-	mkdir -p debian/fftps/usr/bin
-	install -m755 $(FFTPS_PREBUILT_DIR)/fftpd $(FFTPS_PREBUILT_DIR)/fftp-http debian/fftps/usr/bin/
-	mkdir -p debian/fftps/usr/lib/systemd/user
-	install -m644 deploy/common/fftpd.service deploy/common/fftp-http.service debian/fftps/usr/lib/systemd/user/
-	mkdir -p debian/fftps/usr/share/applications
-	install -m644 deploy/common/fftps.desktop debian/fftps/usr/share/applications/
-	mkdir -p debian/fftps/usr/share/icons/hicolor/scalable/apps
-	install -m644 deploy/common/fftps.svg debian/fftps/usr/share/icons/hicolor/scalable/apps/
-	mkdir -p debian/fftps/usr/share/pixmaps
-	install -m644 deploy/common/fftps.svg debian/fftps/usr/share/pixmaps/
-	mkdir -p debian/fftps/usr/share/fftpd
-	install -m644 deploy/common/config.toml deploy/common/fftp-http.toml debian/fftps/usr/share/fftpd/
-
-# 交叉架构下宿主 strip 无法处理目标 ELF；cargo 已 strip，直接跳过
-override_dh_strip:
+	@:
 else
-override_dh_auto_configure:
-	dh_auto_configure -- $(MESON_PROFILE) $(MESON_CARGO_TARGET)
+override_dh_auto_clean:
+	cargo clean
+
+override_dh_auto_build:
+	cargo build $(CARGO_BUILD_FLAGS) $(CARGO_TARGET_FLAGS) --locked
+
+override_dh_auto_test:
+	@:
+endif
+
+override_dh_auto_install:
+	install -Dm755 $(FFTPS_BIN_DIR)/fftpd debian/fftps/usr/bin/fftpd
+	install -Dm755 $(FFTPS_BIN_DIR)/fftp-http debian/fftps/usr/bin/fftp-http
+	install -Dm644 deploy/common/fftpd.service debian/fftps/usr/lib/systemd/user/fftpd.service
+	install -Dm644 deploy/common/fftp-http.service debian/fftps/usr/lib/systemd/user/fftp-http.service
+	install -Dm644 deploy/common/fftps.desktop debian/fftps/usr/share/applications/fftps.desktop
+	install -Dm644 deploy/common/fftps.svg debian/fftps/usr/share/icons/hicolor/scalable/apps/fftps.svg
+	install -Dm644 deploy/common/fftps.svg debian/fftps/usr/share/pixmaps/fftps.svg
+	install -Dm644 deploy/common/config.toml debian/fftps/usr/share/fftpd/config.toml
+	install -Dm644 deploy/common/fftp-http.toml debian/fftps/usr/share/fftpd/fftp-http.toml
+
+# cargo release profile 已 strip；预编译产物与交叉架构跳过宿主 strip
+ifneq ($(FFTPS_PREBUILT_DIR),)
+override_dh_strip:
+	@:
+else ifneq ($(DEB_HOST_ARCH),$(DEB_BUILD_ARCH))
+override_dh_strip:
+	@:
 endif
