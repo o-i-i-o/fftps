@@ -11,7 +11,7 @@
 //!
 //! 只嵌入 launcher：fftp-http.exe 本身保持 asInvoker，这样从管理员 shell
 //! 手工运行时不会二次触发 UAC；从非管理员 shell 运行时被 Shell 拦截，
-//! 由 system_service.rs 的 is_user_admin() 检查给出清晰错误。
+//! 由 `system_service.rs` 的 `is_user_admin()` 检查给出清晰错误。
 //!
 //! MSVC 构建要点：
 //!   - 不能用绝对路径：rustc 在 Windows 上会把绝对路径转成 `\\?\` 长路径前缀，
@@ -27,7 +27,7 @@ fn main() {
     embed_manifest(manifest_rel);
 
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed={}", manifest_rel);
+    println!("cargo:rerun-if-changed={manifest_rel}");
 }
 
 #[cfg(all(windows, target_env = "msvc"))]

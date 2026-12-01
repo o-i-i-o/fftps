@@ -14,10 +14,10 @@
 //!    因异常未生效（如 Windows Server Core、PE 环境、或被安全软件 strip）的
 //!    场景。
 //!
-//! 两层机制都生效时，第二次 ShellExecuteW 调用会被自动跳过（因为
+//! 两层机制都生效时，第二次 `ShellExecuteW` 调用会被自动跳过（因为
 //! `is_elevated()` 已返回 true）。
 //!
-//! 若用户在 UAC 弹窗中**取消**，launcher 弹出 MessageBox 提示"fftps
+//! 若用户在 UAC 弹窗中**取消**，launcher 弹出 `MessageBox` 提示"fftps
 //! 需要管理员权限才能管理系统服务"后退出，不会继续往下走到 sc.exe。
 //!
 //! ## 为什么让 launcher 提权而不是 fftp-http.exe？
@@ -36,6 +36,7 @@
 use std::process::{Command, Stdio};
 
 /// 跳过自提权的环境变量（CI 调试、打包验证等场景可临时关闭）
+#[cfg(windows)]
 const SKIP_ELEVATION_ENV: &str = "FFTP_SKIP_ELEVATION";
 
 fn main() {

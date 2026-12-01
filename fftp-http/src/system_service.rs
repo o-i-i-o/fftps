@@ -350,7 +350,7 @@ fn is_user_admin() -> bool {
 /// 产生 `ʧ��`、`�ܾ����ʡ�` 这类乱码。
 ///
 /// 本函数使用 [`decode_cmd_output`] 先尝试 UTF-8，失败则回退到
-/// 系统 ANSI 代码页（CP_ACP）解码，保证中英文 Windows 下都输出可读文本。
+/// 系统 ANSI 代码页（`CP_ACP`）解码，保证中英文 Windows 下都输出可读文本。
 fn run_command(program: &str, args: &[&str]) -> Result<String, String> {
     let output = command(program)
         .args(args)
@@ -458,7 +458,7 @@ fn decode_ansi(bytes: &[u8]) -> Option<String> {
 /// 即使调用方已过 [`is_user_admin`] 预检，这里仍作为兜底，避免透传
 /// `OpenService FAILED 5` 这类晦涩文本。
 fn interpret_command_failure(program: &str, detail: &str, code: Option<i32>) -> String {
-    let has_access_denied = detail.contains("5")
+    let has_access_denied = detail.contains('5')
         && (detail.contains("OpenService")
             || detail.contains("CreateService")
             || detail.contains("Access is denied")
