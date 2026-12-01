@@ -6,12 +6,12 @@
 #   -a ARCH   目标架构 x86_64 / aarch64 [默认: 宿主架构]
 #   -b DIR    预编译模式：直接封装 DIR 下的 fftpd / fftp-http，不再触发 cargo 编译
 #
-# 预编译模式（CI 打包阶段使用，二进制来自 scripts/build.sh）：
-#   ./scripts/build-flatpak.sh -a amd64 -b dist/x86_64-unknown-linux-gnu
-#   ./scripts/build-flatpak.sh -a arm64 -b dist/aarch64-unknown-linux-gnu
+# 预编译模式（CI 打包阶段使用，二进制来自 packaging/build.sh）：
+#   ./packaging/build-flatpak.sh -a amd64 -b dist/x86_64-unknown-linux-gnu
+#   ./packaging/build-flatpak.sh -a arm64 -b dist/aarch64-unknown-linux-gnu
 #
 # 源码模式（本地开发，沙箱内 cargo 离线编译）：
-#   ./scripts/build-flatpak.sh
+#   ./packaging/build-flatpak.sh
 #
 # 前置：flatpak/flatpak-builder 已安装，且已装 runtime/SDK（一次即可）：
 #   flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -86,7 +86,7 @@ build_prebuilt() {
     # artifact 下载会丢失可执行位，此处只校验文件存在（清单内 install -Dm755）
     if [ ! -f "${bin_dir}/fftpd" ] || [ ! -f "${bin_dir}/fftp-http" ]; then
         echo "缺少预编译产物: ${bin_dir}/{fftpd,fftp-http}" >&2
-        echo "先执行 scripts/build.sh <rust-target>" >&2
+        echo "先执行 packaging/build.sh <rust-target>" >&2
         exit 1
     fi
 
@@ -101,7 +101,7 @@ build_prebuilt() {
     cp packaging/common/config.toml packaging/common/fftp-http.toml "$stage/"
 
     cat > "$stage/manifest.yml" << 'YAML'
-# 由 scripts/build-flatpak.sh -b 生成：只封装预编译二进制与静态物料
+# 由 packaging/build-flatpak.sh -b 生成：只封装预编译二进制与静态物料
 id: org.fftps.Fftps
 runtime: org.freedesktop.Platform
 runtime-version: "26.08"

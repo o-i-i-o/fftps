@@ -8,7 +8,7 @@
 # rust 标准库目标需自备（rustup target add / 交叉工具链）。
 #
 # 预编译模式（CI 打包阶段）：设置 FFTPS_PREBUILT_DIR 时跳过编译，仅安装
-# scripts/build.sh 产出的二进制。
+# packaging/build.sh 产出的二进制。
 
 %:
 	dh $@

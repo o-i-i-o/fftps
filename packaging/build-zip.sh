@@ -15,8 +15,8 @@
 #   packaging/common/    配置模板
 #
 # 示例:
-#   ./scripts/build-zip.sh                    # x86_64（dist/x86_64-pc-windows-msvc）
-#   ./scripts/build-zip.sh -a arm64           # arm64（dist/aarch64-pc-windows-msvc）
+#   ./packaging/build-zip.sh                    # x86_64（dist/x86_64-pc-windows-msvc）
+#   ./packaging/build-zip.sh -a arm64           # arm64（dist/aarch64-pc-windows-msvc）
 
 set -euo pipefail
 
@@ -81,7 +81,7 @@ fi
 for bin in fftpd.exe fftp-http.exe fftp-http-launcher.exe; do
     if [ ! -f "${BIN_DIR}/${bin}" ]; then
         log_error "缺少可执行文件: ${BIN_DIR}/${bin}"
-        log_info "先执行 scripts/build.sh ${TARGET}"
+        log_info "先执行 packaging/build.sh ${TARGET}"
         exit 1
     fi
 done

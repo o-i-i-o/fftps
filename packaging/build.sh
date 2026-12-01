@@ -2,8 +2,8 @@
 # fftps 交叉编译统一入口
 #
 # 用法:
-#   ./scripts/build.sh [target]        # 编译单个目标（默认 x86_64-unknown-linux-gnu）
-#   ./scripts/build.sh all             # 全矩阵
+#   ./packaging/build.sh [target]        # 编译单个目标（默认 x86_64-unknown-linux-gnu）
+#   ./packaging/build.sh all             # 全矩阵
 #
 # 目标矩阵:
 #   x86_64-unknown-linux-gnu     fftpd / fftp-http

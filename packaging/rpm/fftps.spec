@@ -1,6 +1,6 @@
 # fftps RPM 规格（fftps 套件：fftpd + fftp-http）
 #
-# 由 scripts/build-rpm.sh 调用，使用预编译的 fftpd / fftp-http：
+# 由 packaging/build-rpm.sh 调用，使用预编译的 fftpd / fftp-http：
 #   rpmbuild -bb --target aarch64 \
 #       --define "_fftp_version 0.1.1" \
 #       --define "_fftp_bin_dir $PWD/dist/aarch64-unknown-linux-gnu" \

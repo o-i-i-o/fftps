@@ -16,11 +16,11 @@
 # 已交叉编译的 fftpd / fftp-http，跳过 cargo 编译，只做安装与压制。
 #
 # 示例:
-#   ./scripts/build-deb.sh                       # 当前架构（源码构建）
-#   ./scripts/build-deb.sh -a arm64              # 交叉构建 arm64
-#   ./scripts/build-deb.sh -a all -o dist        # 双架构
-#   ./scripts/build-deb.sh -a amd64 -b dist/x86_64-unknown-linux-gnu -n
-#   DEB_BUILD_OPTIONS=noopt ./scripts/build-deb.sh  # debug profile 快速验证
+#   ./packaging/build-deb.sh                       # 当前架构（源码构建）
+#   ./packaging/build-deb.sh -a arm64              # 交叉构建 arm64
+#   ./packaging/build-deb.sh -a all -o dist        # 双架构
+#   ./packaging/build-deb.sh -a amd64 -b dist/x86_64-unknown-linux-gnu -n
+#   DEB_BUILD_OPTIONS=noopt ./packaging/build-deb.sh  # debug profile 快速验证
 
 set -euo pipefail
 
@@ -106,7 +106,7 @@ check_prebuilt() {
     fi
     if [ ! -d "$BIN_DIR" ]; then
         log_error "预编译产物目录不存在: ${BIN_DIR}"
-        log_info "先执行 scripts/build.sh <rust-target>，或用 -b 指定正确目录"
+        log_info "先执行 packaging/build.sh <rust-target>，或用 -b 指定正确目录"
         exit 1
     fi
     BIN_DIR="$(cd "$BIN_DIR" && pwd)"

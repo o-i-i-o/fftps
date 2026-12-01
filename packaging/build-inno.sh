@@ -15,13 +15,13 @@
 #   CI 使用 windows-latest，避免 Wine 的额外依赖。
 #
 # 依赖：
-#   - 先执行 scripts/build.sh <target> 生成三个 exe
+#   - 先执行 packaging/build.sh <target> 生成三个 exe
 #   - Inno Setup 7.1.1（简体中文语言文件已 vendored 在 packaging/windows/languages/，
 #     不依赖本地 Inno 安装是否带中文语言包）
 #
 # 示例:
-#   ./scripts/build-inno.sh -a x64   -b dist/x86_64-pc-windows-msvc
-#   ./scripts/build-inno.sh -a arm64 -b dist/aarch64-pc-windows-msvc
+#   ./packaging/build-inno.sh -a x64   -b dist/x86_64-pc-windows-msvc
+#   ./packaging/build-inno.sh -a arm64 -b dist/aarch64-pc-windows-msvc
 
 set -euo pipefail
 
@@ -93,7 +93,7 @@ fi
 for bin in fftpd.exe fftp-http.exe fftp-http-launcher.exe; do
     if [ ! -f "${BIN_DIR}/${bin}" ]; then
         log_error "缺少可执行文件: ${BIN_DIR}/${bin}"
-        log_info "先执行 scripts/build.sh ${TARGET}"
+        log_info "先执行 packaging/build.sh ${TARGET}"
         exit 1
     fi
 done

@@ -115,7 +115,7 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: 交叉编译（zigbuild）
-        run: ./scripts/build.sh ${{ matrix.target }}
+        run: ./packaging/build.sh ${{ matrix.target }}
 
       - name: 上传二进制
         uses: actions/upload-artifact@v4
@@ -150,7 +150,7 @@ jobs:
           key: x86_64-pc-windows-msvc
 
       - name: 交叉编译（cargo-xwin + clang）
-        run: ./scripts/build.sh x86_64-pc-windows-msvc
+        run: ./packaging/build.sh x86_64-pc-windows-msvc
 
       - name: 上传二进制
         uses: actions/upload-artifact@v4
@@ -247,7 +247,7 @@ jobs:
           sudo apt-get install -y debhelper lintian
 
       - name: 打包 deb（预编译产物）
-        run: ./scripts/build-deb.sh -a ${{ matrix.arch }} -b dist/${{ matrix.target }} -o dist -n
+        run: ./packaging/build-deb.sh -a ${{ matrix.arch }} -b dist/${{ matrix.target }} -o dist -n
 
       - name: 上传 deb 产物
         uses: actions/upload-artifact@v4
@@ -286,7 +286,7 @@ jobs:
           sudo apt-get install -y rpm
 
       - name: 打包 rpm
-        run: ./scripts/build-rpm.sh -a ${{ matrix.arch }} -b dist/${{ matrix.target }} -o dist
+        run: ./packaging/build-rpm.sh -a ${{ matrix.arch }} -b dist/${{ matrix.target }} -o dist
 
       - name: 上传 rpm 产物
         uses: actions/upload-artifact@v4
@@ -323,7 +323,7 @@ jobs:
           sudo apt-get install -y zip
 
       - name: 打包 Windows zip
-        run: ./scripts/build-zip.sh -a ${{ matrix.arch }} -b dist/${{ matrix.target }}
+        run: ./packaging/build-zip.sh -a ${{ matrix.arch }} -b dist/${{ matrix.target }}
 
       - name: 上传 zip 产物
         uses: actions/upload-artifact@v4
@@ -428,7 +428,7 @@ jobs:
 
       - name: 打包 Inno 安装包
         shell: bash
-        run: bash ./scripts/build-inno.sh -a ${{ matrix.arch }} -b dist/${{ matrix.target }}
+        run: bash ./packaging/build-inno.sh -a ${{ matrix.arch }} -b dist/${{ matrix.target }}
 
       - name: 上传 Inno 产物
         uses: actions/upload-artifact@v4
@@ -473,7 +473,7 @@ jobs:
             org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
 
       - name: 打包 flatpak bundle（预编译产物）
-        run: ./scripts/build-flatpak.sh -a ${{ matrix.arch }} -b dist/${{ matrix.target }}
+        run: ./packaging/build-flatpak.sh -a ${{ matrix.arch }} -b dist/${{ matrix.target }}
 
       - name: 上传 flatpak 产物
         uses: actions/upload-artifact@v4

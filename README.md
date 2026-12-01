@@ -7,12 +7,12 @@ fftps 专用于办公室文件共享、打印机扫描服务器等用途，追�
 cargo build --release -p fftpd -p fftp-http
 ```
 
-交叉编译与各平台安装包由 `scripts/` 下的脚本调用 cargo 完成，例如：
+交叉编译与各平台安装包由 `packaging/` 下的脚本调用 cargo 完成，例如：
 
 ```sh
-./scripts/build.sh x86_64-unknown-linux-gnu
-./scripts/build-deb.sh -a amd64
-./scripts/build-rpm.sh -a x86_64 -b dist/x86_64-unknown-linux-gnu
+./packaging/build.sh x86_64-unknown-linux-gnu
+./packaging/build-deb.sh -a amd64
+./packaging/build-rpm.sh -a x86_64 -b dist/x86_64-unknown-linux-gnu
 ```
 
 Debian 源码包使用标准 debhelper + cargo 流程：

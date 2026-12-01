@@ -20,8 +20,8 @@
 #   wix extension add -g WixToolset.Util.wixext
 #
 # 示例:
-#   ./scripts/build-msi.sh                    # x64（dist/x86_64-pc-windows-msvc）
-#   ./scripts/build-msi.sh -a arm64           # arm64（dist/aarch64-pc-windows-msvc）
+#   ./packaging/build-msi.sh                    # x64（dist/x86_64-pc-windows-msvc）
+#   ./packaging/build-msi.sh -a arm64           # arm64（dist/aarch64-pc-windows-msvc）
 
 set -euo pipefail
 
@@ -87,7 +87,7 @@ fi
 for bin in fftpd.exe fftp-http.exe fftp-http-launcher.exe; do
     if [ ! -f "${BIN_DIR}/${bin}" ]; then
         log_error "缺少可执行文件: ${BIN_DIR}/${bin}"
-        log_info "先执行 scripts/build.sh ${TARGET}"
+        log_info "先执行 packaging/build.sh ${TARGET}"
         exit 1
     fi
 done

@@ -1,6 +1,6 @@
 ; fftps Windows 安装向导（Inno Setup 7.1.1）
 ;
-; 由 scripts/build-inno.sh 编译：构建脚本会把本文件、二进制、配置模板与
+; 由 packaging/build-inno.sh 编译：构建脚本会把本文件、二进制、配置模板与
 ; LICENSE 复制到临时暂存目录，生成 defines.iss（Version / ArchLabel /
 ; VersionInfo，arm64 时另加 IsArm64），并为本文件补 UTF-8 BOM 后调用 ISCC。
 ; 因此不要直接用 Inno IDE 编译部署目录里的本文件。
