@@ -5,7 +5,7 @@
 ; VersionInfo，arm64 时另加 IsArm64），并为本文件补 UTF-8 BOM 后调用 ISCC。
 ; 因此不要直接用 Inno IDE 编译部署目录里的本文件。
 ;
-; 安装语义（与 deploy/windows/install.bat、fftps.wxs 对齐）：
+; 安装语义（与 packaging/windows/install.bat、fftps.wxs 对齐）：
 ;   - %ProgramFiles%\fftps\{fftpd,fftp-http,fftp-http-launcher}.exe
 ;   - fftpd 注册 SCM 自启服务（binPath 附带 --service 参数）
 ;   - %ProgramData%\fftpd 下配置模板（仅首次预置，Users 组可写）
@@ -59,7 +59,7 @@ ArchitecturesInstallIn64BitMode=x64
 #endif
 
 [Languages]
-; 简体中文语言文件随仓库 vendored（deploy/windows/languages/ChineseSimplified.isl，
+; 简体中文语言文件随仓库 vendored（packaging/windows/languages/ChineseSimplified.isl，
 ; 取自 Inno Setup 6.7.4 源码 Files/Languages/Unofficial/）。build-inno.sh 会把它
 ; 暂存到脚本同目录的 languages\ 下，这里以相对路径引用，不依赖本地 Inno 安装
 ; 是否自带中文语言包（6.7.4 把中文放在 Languages\Unofficial\，路径并不稳定）。

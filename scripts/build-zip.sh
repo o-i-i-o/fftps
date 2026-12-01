@@ -10,9 +10,9 @@
 #   install.bat / uninstall.bat
 #   config.toml / fftp-http.toml（配置模板，安装时仅首次预置）
 #
-# 打包物料统一位于 deploy/：
-#   deploy/windows/   安装/卸载脚本
-#   deploy/common/    配置模板
+# 打包物料统一位于 packaging/：
+#   packaging/windows/   安装/卸载脚本
+#   packaging/common/    配置模板
 #
 # 示例:
 #   ./scripts/build-zip.sh                    # x86_64（dist/x86_64-pc-windows-msvc）
@@ -44,7 +44,7 @@ EOF
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-DEPLOY_DIR="${PROJECT_DIR}/deploy"
+PACKAGING_DIR="${PROJECT_DIR}/packaging"
 DIST_DIR="${PROJECT_DIR}/dist"
 
 ARCH="x86_64"
@@ -87,8 +87,8 @@ for bin in fftpd.exe fftp-http.exe fftp-http-launcher.exe; do
 done
 
 for mat in install.bat uninstall.bat; do
-    if [ ! -f "${DEPLOY_DIR}/windows/${mat}" ]; then
-        log_error "缺少打包物料: deploy/windows/${mat}"
+    if [ ! -f "${PACKAGING_DIR}/windows/${mat}" ]; then
+        log_error "缺少打包物料: packaging/windows/${mat}"
         exit 1
     fi
 done
@@ -105,8 +105,8 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 
 cp "${BIN_DIR}/fftpd.exe" "${BIN_DIR}/fftp-http.exe" "${BIN_DIR}/fftp-http-launcher.exe" "$STAGE/"
-cp "${DEPLOY_DIR}/windows/install.bat" "${DEPLOY_DIR}/windows/uninstall.bat" "$STAGE/"
-cp "${DEPLOY_DIR}/common/config.toml" "${DEPLOY_DIR}/common/fftp-http.toml" "$STAGE/"
+cp "${PACKAGING_DIR}/windows/install.bat" "${PACKAGING_DIR}/windows/uninstall.bat" "$STAGE/"
+cp "${PACKAGING_DIR}/common/config.toml" "${PACKAGING_DIR}/common/fftp-http.toml" "$STAGE/"
 
 # 版本号写入 install.bat（ARP 注册展示用）；注释前的空格数不做强约束
 sed -i "s/^\\\$Version = '.*'/\$Version = '${VERSION}'/" \

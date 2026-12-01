@@ -80,7 +80,7 @@ esac
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
 bundle="dist/fftps_${version}_${flatpak_arch}.flatpak"
 
-# 预编译模式：把二进制与 deploy 物料放进临时目录，生成简单安装清单，
+# 预编译模式：把二进制与 packaging 物料放进临时目录，生成简单安装清单，
 # flatpak-builder 只执行安装命令，不参与编译（编译与打包严格分离）。
 build_prebuilt() {
     # artifact 下载会丢失可执行位，此处只校验文件存在（清单内 install -Dm755）
@@ -94,11 +94,11 @@ build_prebuilt() {
     trap 'rm -rf "$stage"' EXIT INT TERM
 
     cp "${bin_dir}/fftpd" "${bin_dir}/fftp-http" "$stage/"
-    cp deploy/flatpak/fftp-http-launch.sh "$stage/"
-    cp deploy/flatpak/org.fftps.Fftps.desktop "$stage/"
-    cp deploy/flatpak/org.fftps.Fftps.metainfo.xml "$stage/"
-    cp deploy/common/fftps.svg "$stage/"
-    cp deploy/common/config.toml deploy/common/fftp-http.toml "$stage/"
+    cp packaging/flatpak/fftp-http-launch.sh "$stage/"
+    cp packaging/flatpak/org.fftps.Fftps.desktop "$stage/"
+    cp packaging/flatpak/org.fftps.Fftps.metainfo.xml "$stage/"
+    cp packaging/common/fftps.svg "$stage/"
+    cp packaging/common/config.toml packaging/common/fftp-http.toml "$stage/"
 
     cat > "$stage/manifest.yml" << 'YAML'
 # 由 scripts/build-flatpak.sh -b 生成：只封装预编译二进制与静态物料

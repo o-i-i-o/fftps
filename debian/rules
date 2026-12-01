@@ -74,13 +74,13 @@ endif
 override_dh_auto_install:
 	install -Dm755 $(FFTPS_BIN_DIR)/fftpd debian/fftps/usr/bin/fftpd
 	install -Dm755 $(FFTPS_BIN_DIR)/fftp-http debian/fftps/usr/bin/fftp-http
-	install -Dm644 deploy/common/fftpd.service debian/fftps/usr/lib/systemd/user/fftpd.service
-	install -Dm644 deploy/common/fftp-http.service debian/fftps/usr/lib/systemd/user/fftp-http.service
-	install -Dm644 deploy/common/fftps.desktop debian/fftps/usr/share/applications/fftps.desktop
-	install -Dm644 deploy/common/fftps.svg debian/fftps/usr/share/icons/hicolor/scalable/apps/fftps.svg
-	install -Dm644 deploy/common/fftps.svg debian/fftps/usr/share/pixmaps/fftps.svg
-	install -Dm644 deploy/common/config.toml debian/fftps/usr/share/fftpd/config.toml
-	install -Dm644 deploy/common/fftp-http.toml debian/fftps/usr/share/fftpd/fftp-http.toml
+	install -Dm644 packaging/common/fftpd.service debian/fftps/usr/lib/systemd/user/fftpd.service
+	install -Dm644 packaging/common/fftp-http.service debian/fftps/usr/lib/systemd/user/fftp-http.service
+	install -Dm644 packaging/common/fftps.desktop debian/fftps/usr/share/applications/fftps.desktop
+	install -Dm644 packaging/common/fftps.svg debian/fftps/usr/share/icons/hicolor/scalable/apps/fftps.svg
+	install -Dm644 packaging/common/fftps.svg debian/fftps/usr/share/pixmaps/fftps.svg
+	install -Dm644 packaging/common/config.toml debian/fftps/usr/share/fftpd/config.toml
+	install -Dm644 packaging/common/fftp-http.toml debian/fftps/usr/share/fftpd/fftp-http.toml
 
 # cargo release profile 已 strip；预编译产物与交叉架构跳过宿主 strip
 ifneq ($(FFTPS_PREBUILT_DIR),)

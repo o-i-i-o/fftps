@@ -5,7 +5,7 @@
 #   dist/fftps-<version>-windows-x64-setup.exe
 #   dist/fftps-<version>-windows-arm64-setup.exe
 #
-# 安装包内容与语义见 deploy/windows/fftps.iss（服务注册、ProgramData ACL、
+# 安装包内容与语义见 packaging/windows/fftps.iss（服务注册、ProgramData ACL、
 # 快捷方式、首次预置配置、卸载保留数据等）。
 #
 # 运行平台：
@@ -16,7 +16,7 @@
 #
 # 依赖：
 #   - 先执行 scripts/build.sh <target> 生成三个 exe
-#   - Inno Setup 7.1.1（简体中文语言文件已 vendored 在 deploy/windows/languages/，
+#   - Inno Setup 7.1.1（简体中文语言文件已 vendored 在 packaging/windows/languages/，
 #     不依赖本地 Inno 安装是否带中文语言包）
 #
 # 示例:
@@ -55,9 +55,9 @@ EOF
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-DEPLOY_DIR="${PROJECT_DIR}/deploy"
+PACKAGING_DIR="${PROJECT_DIR}/packaging"
 DIST_DIR="${PROJECT_DIR}/dist"
-ISS_SRC="${DEPLOY_DIR}/windows/fftps.iss"
+ISS_SRC="${PACKAGING_DIR}/windows/fftps.iss"
 
 ARCH="x64"
 TARGET=""
@@ -99,8 +99,8 @@ for bin in fftpd.exe fftp-http.exe fftp-http-launcher.exe; do
 done
 
 for mat in config.toml fftp-http.toml; do
-    if [ ! -f "${DEPLOY_DIR}/common/${mat}" ]; then
-        log_error "缺少配置模板: deploy/common/${mat}"
+    if [ ! -f "${PACKAGING_DIR}/common/${mat}" ]; then
+        log_error "缺少配置模板: packaging/common/${mat}"
         exit 1
     fi
 done
@@ -113,7 +113,7 @@ for mat in "${ISS_SRC}" "${PROJECT_DIR}/LICENSE"; do
 done
 
 # 简体中文语言文件随仓库 vendored，避免依赖本地 Inno 安装的 Languages 布局。
-LANG_FILE="${DEPLOY_DIR}/windows/languages/ChineseSimplified.isl"
+LANG_FILE="${PACKAGING_DIR}/windows/languages/ChineseSimplified.isl"
 if [ ! -f "${LANG_FILE}" ]; then
     log_error "缺少 vendored 语言文件: ${LANG_FILE}"
     exit 1
@@ -183,7 +183,7 @@ STAGE=$(mktemp -d "${TMPDIR:-/tmp}/fftps-inno.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
 
 cp "${BIN_DIR}/fftpd.exe" "${BIN_DIR}/fftp-http.exe" "${BIN_DIR}/fftp-http-launcher.exe" "$STAGE/"
-cp "${DEPLOY_DIR}/common/config.toml" "${DEPLOY_DIR}/common/fftp-http.toml" "$STAGE/"
+cp "${PACKAGING_DIR}/common/config.toml" "${PACKAGING_DIR}/common/fftp-http.toml" "$STAGE/"
 cp "${PROJECT_DIR}/LICENSE" "$STAGE/LICENSE.txt"
 mkdir -p "$STAGE/languages"
 cp "${LANG_FILE}" "$STAGE/languages/"

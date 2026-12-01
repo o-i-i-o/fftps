@@ -100,10 +100,10 @@
           <CreateFolder />
         </Component>
         <Component Id="ConfigTemplate" Guid="6C4B7F90-1384-4EDF-A7B6-2CA3DF4E5A67" Permanent="yes">
-          <File Id="F_config" Name="config.toml" Source="$(var.ProjectRoot)/deploy/common/config.toml" KeyPath="yes" />
+          <File Id="F_config" Name="config.toml" Source="$(var.ProjectRoot)/packaging/common/config.toml" KeyPath="yes" />
         </Component>
         <Component Id="HttpTemplate" Guid="7D5C8A01-2495-4FE0-B8C7-3DB4EA5F6B78" Permanent="yes">
-          <File Id="F_httpconfig" Name="fftp-http.toml" Source="$(var.ProjectRoot)/deploy/common/fftp-http.toml" KeyPath="yes" />
+          <File Id="F_httpconfig" Name="fftp-http.toml" Source="$(var.ProjectRoot)/packaging/common/fftp-http.toml" KeyPath="yes" />
         </Component>
       </Directory>
     </StandardDirectory>

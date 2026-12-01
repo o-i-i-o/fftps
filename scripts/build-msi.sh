@@ -5,7 +5,7 @@
 #   dist/fftps_<version>_windows-x64.msi
 #   dist/fftps_<version>_windows-arm64.msi
 #
-# MSI 特性（与原 NSIS 安装器语义对齐，见 deploy/windows/fftps.wxs 头注释）：
+# MSI 特性（与原 NSIS 安装器语义对齐，见 packaging/windows/fftps.wxs 头注释）：
 #   - 原生 msiexec（ARM64 Windows 上无 x86 模拟 stub）
 #   - fftpd 注册 SCM 自启服务；标准「设置→应用」卸载入口
 #   - %ProgramData%\fftpd 配置模板为 Permanent 组件，用户改动自动保留
@@ -50,7 +50,7 @@ EOF
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 DIST_DIR="${PROJECT_DIR}/dist"
-WXS="${PROJECT_DIR}/deploy/windows/fftps.wxs"
+WXS="${PROJECT_DIR}/packaging/windows/fftps.wxs"
 
 ARCH="x86_64"
 WIX_ARCH=""

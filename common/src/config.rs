@@ -868,7 +868,7 @@ mod tests {
     fn packaged_example_matches_builtin_defaults() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
-            .join("deploy")
+            .join("packaging")
             .join("common")
             .join("config.toml");
         let content = std::fs::read_to_string(&path)
@@ -878,7 +878,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&example).unwrap(),
             serde_json::to_value(Config::default()).unwrap(),
-            "deploy/common/config.toml 与内置默认值不一致"
+            "packaging/common/config.toml 与内置默认值不一致"
         );
     }
 
