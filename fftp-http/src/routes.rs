@@ -359,9 +359,17 @@ async fn do_setup(
         .into_response()
 }
 
-/// 静态资源（app.js / style.css）
+/// 静态资源（i18n.js / app.js / style.css）
 async fn static_asset(Path(file): Path<String>) -> Response {
     match file.as_str() {
+        "i18n.js" => (
+            [
+                (CONTENT_TYPE, "application/javascript; charset=utf-8"),
+                (CACHE_CONTROL, "no-cache"),
+            ],
+            include_str!("../ui/i18n.js"),
+        )
+            .into_response(),
         "app.js" => (
             [
                 (CONTENT_TYPE, "application/javascript; charset=utf-8"),

@@ -4,7 +4,13 @@
 // ---------- 工具 ----------
 
 const $ = (id) => document.getElementById(id);
-const state = { user: null, shuttingDown: false };
+const t = (key, params) => window.I18N.t(key, params);
+
+const state = { user: null, shuttingDown: false, page: "file-service" };
+let lastStatus = null;
+let lastSysStatus = null;
+let lastOffline = false;
+let lastOfflineNote = "";
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({
@@ -13,7 +19,7 @@ function escapeHtml(s) {
 }
 
 function fmtSize(n) {
-  if (!Number.isFinite(n)) return "—";
+  if (!Number.isFinite(n)) return t("common.na");
   const units = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
@@ -29,7 +35,7 @@ function fmtTime(ts) {
 function fmtDateTime(ts) {
   // RFC3339 → "2026-10-21 23:20"；空值（如 last_login=null）→ "—"
   const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(ts || "");
-  return m ? `${m[1]} ${m[2]}` : "—";
+  return m ? `${m[1]} ${m[2]}` : t("common.na");
 }
 
 let toastTimer = null;
@@ -61,16 +67,17 @@ async function api(path, opts = {}) {
   try {
     res = await fetch(path, init);
   } catch (e) {
-    setOffline(true, "网络错误：" + e.message);
-    throw { message: "网络错误：" + e.message };
+    const msg = t("offline.network", { error: e.message });
+    setOffline(true, msg);
+    throw { message: msg };
   }
   if (res.status === 401) {
     showLogin(false);
-    throw { message: "未登录或会话过期" };
+    throw { message: t("auth.sessionExpired") };
   }
   if (res.status === 502 || res.status === 503) {
     setOffline(true);
-    let msg = "fftpd 未连接";
+    let msg = t("offline.daemonNotConnected");
     try { msg = (await res.json()).error.message; } catch (_) { /* 忽略 */ }
     throw { message: msg };
   }
@@ -84,11 +91,13 @@ async function api(path, opts = {}) {
 }
 
 function setOffline(off, note) {
+  lastOffline = !!off;
+  lastOfflineNote = note || "";
   $("offline").classList.toggle("hidden", !off);
-  if (note) $("offline").textContent = note;
+  $("offline").textContent = note || t("offline.daemon");
   const dot = $("conn-dot"), text = $("conn-text");
-  if (off) { dot.className = "dot bad"; text.textContent = "未连接"; }
-  else { dot.className = "dot ok"; text.textContent = "已连接"; }
+  if (off) { dot.className = "dot bad"; text.textContent = t("common.disconnected"); }
+  else { dot.className = "dot ok"; text.textContent = t("common.connected"); }
 }
 
 // ---------- 登录 / 登出 ----------
@@ -101,14 +110,17 @@ function showLogin(clearForm) {
 
 async function boot() {
   $("login").classList.add("hidden");
-  $("topbar").classList.remove("hidden");
-  $("main").classList.remove("hidden");
+  $("app-shell").classList.remove("hidden");
   $("whoami").textContent = state.user || "";
   try {
     const st = await api("/api/status");
+    lastStatus = st;
     fillIdentity(st);
-  } catch (e) { /* 离线横幅已展示 */ }
-  switchTab("service");
+    updateServiceBadges(st.ftp_running, st.sftp_running);
+  } catch (_) { /* 离线横幅已展示 */ }
+  await loadHealth();
+  const initial = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : "file-service";
+  switchPage(initial);
   startConnPoll();
   startPresence();
   loadIdleStatus();
@@ -124,6 +136,7 @@ function fillIdentity(st) {
   $("st-config").textContent = st.config_path;
   $("st-users").textContent = st.users_path;
   $("st-endpoint").textContent = st.endpoint;
+  $("foot-version").textContent = "fftps " + st.version;
 }
 
 $("login-form").addEventListener("submit", async (ev) => {
@@ -141,63 +154,130 @@ $("login-form").addEventListener("submit", async (ev) => {
       state.user = $("login-user").value.trim();
       await boot();
     } else {
-      let msg = "登录失败";
+      let msg = t("auth.loginFailed");
       try { msg = (await res.json()).error.message; } catch (_) { /* 忽略 */ }
-      if (res.status === 401) msg = "用户名或口令错误";
+      if (res.status === 401) msg = t("auth.badCredentials");
       errEl.textContent = msg;
       errEl.classList.remove("hidden");
     }
   } catch (e) {
-    errEl.textContent = "网络错误：" + e.message;
+    errEl.textContent = t("auth.networkError", { error: e.message });
     errEl.classList.remove("hidden");
   }
 });
 
-$("btn-logout").addEventListener("click", async () => {
+function stopAllStreams() {
   stopConnPoll();
   stopLogStream();
+  stopHttpLogStream();
   stopFopStream();
   stopPresence();
   stopIdlePoll();
   stopStatusStream();
   stopStatusPoll();
+}
+
+$("btn-logout").addEventListener("click", async () => {
+  stopAllStreams();
   try { await fetch("/api/logout", { method: "POST", credentials: "same-origin" }); } catch (_) { /* 忽略 */ }
   state.user = null;
-  $("main").classList.add("hidden");
-  $("topbar").classList.add("hidden");
+  $("app-shell").classList.add("hidden");
   $("offline").classList.add("hidden");
   showLogin();
 });
 
-// ---------- Tab 切换 ----------
+// ---------- 页面切换 ----------
 
-const TABS = ["service", "config", "users", "proglog", "filelog"];
+const PAGES = [
+  "file-service", "fftpd-service", "http-service",
+  "config-ftp", "config-sftp", "config-http",
+  "users-fftpd", "users-http",
+  "log-fftpd", "log-http", "filelog", "about",
+];
 
-function switchTab(name) {
-  for (const t of TABS) {
-    $("tab-" + t).classList.toggle("hidden", t !== name);
-  }
-  document.querySelectorAll("#tabs button").forEach((b) => {
-    b.classList.toggle("active", b.dataset.tab === name);
+const PAGE_META = {
+  "file-service": { title: "page.fileService.title", desc: "page.fileService.desc" },
+  "fftpd-service": { title: "page.fftpdService.title", desc: "page.fftpdService.desc" },
+  "http-service": { title: "page.httpService.title", desc: "page.httpService.desc" },
+  "config-ftp": { title: "page.configFtp.title", desc: "page.configFtp.desc" },
+  "config-sftp": { title: "page.configSftp.title", desc: "page.configSftp.desc" },
+  "config-http": { title: "page.configHttp.title", desc: "page.configHttp.desc" },
+  "users-fftpd": { title: "page.usersFftpd.title", desc: "page.usersFftpd.desc" },
+  "users-http": { title: "page.usersHttp.title", desc: "page.usersHttp.desc" },
+  "log-fftpd": { title: "page.logFftpd.title", desc: "page.logFftpd.desc" },
+  "log-http": { title: "page.logHttp.title", desc: "page.logHttp.desc" },
+  "filelog": { title: "page.filelog.title", desc: "page.filelog.desc" },
+  "about": { title: "page.about.title", desc: "page.about.desc" },
+};
+
+const WIDE_PAGES = new Set(["log-fftpd", "log-http", "filelog"]);
+
+function switchPage(name) {
+  if (!PAGES.includes(name)) name = "file-service";
+  state.page = name;
+
+  for (const p of PAGES) $("page-" + p).classList.toggle("hidden", p !== name);
+  document.querySelectorAll("#nav [data-page]").forEach((a) => {
+    a.classList.toggle("active", a.dataset.page === name);
   });
-  // 日志页使用单栏布局，放宽页面宽度以最大化可视区域
-  $("main").classList.toggle("wide", name === "proglog" || name === "filelog");
-  if (name === "service") { refreshStatus(); loadIdleStatus(); loadSystemService(); }
-  if (name === "config") loadConfigPage();
-  if (name === "users") loadUsers();
-  if (name === "proglog") { startLogStream(); loadLogFileList(); }
-  else stopLogStream();
-  if (name === "filelog") { startFopStream(); loadFileOpList(); }
-  else stopFopStream();
+
+  const meta = PAGE_META[name];
+  $("page-title").textContent = t(meta.title);
+  $("page-desc").textContent = t(meta.desc);
+  document.querySelector("main").classList.toggle("wide", WIDE_PAGES.has(name));
+  if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
+
+  // 离开日志页时停止对应实时流，进入时再启动
+  if (name !== "log-fftpd") stopLogStream();
+  if (name !== "log-http") stopHttpLogStream();
+  if (name !== "filelog") stopFopStream();
+
+  if (name === "file-service") {
+    refreshStatus();
+  } else if (name === "fftpd-service") {
+    loadSystemService();
+  } else if (name === "http-service") {
+    loadHttpServiceInfo();
+    loadIdleStatus(false);
+  } else if (name === "config-ftp" || name === "config-sftp") {
+    loadConfigPage();
+  } else if (name === "config-http") {
+    loadIdleStatus();
+    loadHttpServiceInfo();
+  } else if (name === "users-fftpd") {
+    loadUsers();
+  } else if (name === "users-http") {
+    loadAdmins();
+  } else if (name === "log-fftpd") {
+    loadLogSettings();
+    startLogStream();
+    loadLogFileList();
+  } else if (name === "log-http") {
+    startHttpLogStream();
+    loadHttpLogFileList();
+  } else if (name === "filelog") {
+    startFopStream();
+    loadFileOpList();
+  } else if (name === "about") {
+    loadAboutInfo();
+  }
 }
 
-document.querySelectorAll("#tabs button").forEach((b) => {
-  b.addEventListener("click", () => switchTab(b.dataset.tab));
+document.querySelectorAll("#nav [data-page]").forEach((a) => {
+  a.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    switchPage(a.dataset.page);
+  });
+});
+
+window.addEventListener("hashchange", () => {
+  const p = location.hash.slice(1);
+  if (PAGES.includes(p) && p !== state.page) switchPage(p);
 });
 
 // 日志页内「实时 / 历史」按钮切换（同一时间只显示一个视图）
-function setupLogViews(tabId) {
-  const root = $("tab-" + tabId);
+function setupLogViews(pageId) {
+  const root = $("page-" + pageId);
   if (!root) return;
   const buttons = Array.from(root.querySelectorAll("[data-logview]"));
   const panels = Array.from(root.querySelectorAll("[data-logpanel]"));
@@ -212,7 +292,6 @@ function setupLogViews(tabId) {
       for (const p of panels) {
         const on = p.dataset.logpanel === view;
         p.classList.toggle("hidden", !on);
-        // 切换到的视图滚到底部，直接看到最新记录
         if (on) {
           const wrap = p.querySelector(".table-wrap");
           if (wrap) wrap.scrollTop = wrap.scrollHeight;
@@ -221,10 +300,60 @@ function setupLogViews(tabId) {
     });
   });
 }
-setupLogViews("proglog");
+setupLogViews("log-fftpd");
+setupLogViews("log-http");
 setupLogViews("filelog");
 
-// ---------- 连接状态轮询（顶栏圆点） ----------
+// ---------- 语言切换 ----------
+
+function onLocaleChange() {
+  $("lang-select").value = window.I18N.getLocale();
+  $("login-lang-select").value = window.I18N.getLocale();
+  if (state.page && PAGE_META[state.page]) {
+    $("page-title").textContent = t(PAGE_META[state.page].title);
+    $("page-desc").textContent = t(PAGE_META[state.page].desc);
+  }
+  if (state.user) setOffline(lastOffline, lastOfflineNote);
+  if (lastStatus) {
+    fillIdentity(lastStatus);
+    updateServiceBadges(lastStatus.ftp_running, lastStatus.sftp_running);
+  } else {
+    updateServiceToggle("ftp", false);
+    updateServiceToggle("sftp", false);
+  }
+  if (lastSysStatus) renderSystemService(lastSysStatus);
+  if (usersCache) renderUsers();
+  if (adminLoaded) renderAdmins();
+
+  if (editingAdmin) {
+    $("admin-form-title").textContent = t("usersHttp.update");
+    $("ad-submit").textContent = t("usersHttp.update");
+    $("ad-pass").placeholder = t("usersHttp.passwordKeep");
+  } else {
+    $("admin-form-title").textContent = t("usersHttp.add");
+    $("ad-submit").textContent = t("usersHttp.add");
+    $("ad-pass").placeholder = t("usersHttp.passwordPlaceholder");
+  }
+  if (editingUser) {
+    $("user-dlg-title").textContent = t("userDialog.editTitle", { name: editingUser });
+    $("ud-pass").placeholder = t("userDialog.passwordKeep");
+  } else {
+    $("user-dlg-title").textContent = t("userDialog.addTitle");
+    $("ud-pass").placeholder = t("userDialog.passwordNew");
+  }
+
+  window.I18N.apply(document);
+}
+
+$("lang-select").addEventListener("change", (ev) => {
+  window.I18N.setLocale(ev.target.value);
+});
+$("login-lang-select").addEventListener("change", (ev) => {
+  window.I18N.setLocale(ev.target.value);
+});
+window.addEventListener("fftps:localechange", onLocaleChange);
+
+// ---------- 连接状态轮询（侧栏圆点） ----------
 
 let connTimer = null;
 function startConnPoll() {
@@ -235,7 +364,6 @@ function startConnPoll() {
       if (r.status === 401) { showLogin(false); return; }
       const d = await r.json();
       setOffline(!d.connected);
-      if (!d.connected) $("offline").textContent = "fftpd 连接断开，正在重连…（恢复后自动可用）";
     } catch (_) { /* 网络错误保持现状 */ }
   }, 5000);
 }
@@ -243,10 +371,8 @@ function stopConnPoll() { clearInterval(connTimer); connTimer = null; }
 
 // ---------- 页面心跳与用户活动（空闲自动关闭判定） ----------
 
-// 每个标签页独立标识：多标签页中任一可见即视为有页面
 const PAGE_ID = (crypto.randomUUID ? crypto.randomUUID()
   : String(Date.now()) + "-" + Math.random().toString(16).slice(2));
-// 心跳间隔：需小于服务端页面过期阈值（75 秒）
 const HEARTBEAT_MS = 15000;
 let presenceTimer = null;
 let lastActivityPing = 0;
@@ -274,12 +400,10 @@ function stopPresence() {
   if (presenceTimer) {
     clearInterval(presenceTimer);
     presenceTimer = null;
-    // 主动告知页面已离开，避免等待服务端过期
     sendHeartbeat(false, true);
   }
 }
 
-// 真实用户操作（节流到 15 秒一次；后台轮询/SSE 不计入）
 function pingActivity() {
   if (!state.user || state.shuttingDown) return;
   const now = Date.now();
@@ -309,8 +433,6 @@ let idleWarned = false;
 function startIdlePoll() {
   stopIdlePoll();
   idleTimer = setInterval(() => {
-    // 空闲自动关闭与当前标签页无关：始终轮询，以便在关闭前及时提醒。
-    // 轮询只刷新状态，不回填表单，避免覆盖弹窗中尚未保存的修改。
     if (!state.shuttingDown) loadIdleStatus(false);
   }, 10000);
 }
@@ -327,12 +449,11 @@ function fillIdleForm(s) {
 }
 
 function checkIdleWarn(s) {
-  // 仅保留关闭前 toast 提示逻辑，不再在页面上显示实时倒计时
   if (!s.enabled) { idleWarned = false; return; }
   if (s.warn_secs > 0 && s.remaining_secs <= s.warn_secs) {
     if (!idleWarned) {
       idleWarned = true;
-      toast(`Web 服务将在约 ${s.remaining_secs} 秒后自动关闭（在页面上操作可重新计时）`, true);
+      toast(t("misc.idleWarn", { seconds: s.remaining_secs }), true);
     }
   } else if (s.remaining_secs > s.warn_secs + 5) {
     idleWarned = false;
@@ -353,11 +474,11 @@ $("idle-save").addEventListener("click", async () => {
   const timeout = parseInt($("idle-timeout").value, 10);
   const warn = parseInt($("idle-warn").value, 10);
   if (!Number.isFinite(timeout) || timeout < 30) {
-    toast("空闲时长必须是不小于 30 的整数（秒）", true);
+    toast(t("configHttp.timeoutInvalid"), true);
     return;
   }
   const warnSecs = Number.isFinite(warn) && warn > 0 ? warn : 0;
-  if (warnSecs > timeout) { toast("关闭前提示不能大于空闲时长", true); return; }
+  if (warnSecs > timeout) { toast(t("configHttp.warnTooLong"), true); return; }
   try {
     const s = await api("/api/idle", {
       method: "PUT",
@@ -370,89 +491,65 @@ $("idle-save").addEventListener("click", async () => {
     });
     fillIdleForm(s);
     checkIdleWarn(s);
-    toast("空闲设置已保存");
+    toast(t("configHttp.idleSaved"));
   } catch (e) { toast(errMsg(e), true); }
 });
 
 $("web-shutdown").addEventListener("click", async () => {
-  if (!confirm("确认关闭 fftps Web 管理服务？\n\nfftpd 与 FTP/SFTP 传输不受影响；关闭后本页面将无法继续操作，需从桌面快捷方式重新启动。")) return;
+  if (!confirm(t("httpService.confirmShutdown"))) return;
   try {
     await api("/api/self-shutdown", { method: "POST" });
     showShutdownNotice();
   } catch (e) { toast(errMsg(e), true); }
 });
 
-// ---------- fftp-http 自身配置（齿轮按钮） ----------
-
-function openHttpConfigDialog() {
-  closeAdminDialog();
-  $("http-config-dialog").classList.remove("hidden");
-  loadIdleStatus();
-}
-
-function closeHttpConfigDialog() {
-  $("http-config-dialog").classList.add("hidden");
-}
-
-$("btn-http-config").addEventListener("click", openHttpConfigDialog);
-$("http-config-close").addEventListener("click", closeHttpConfigDialog);
-
-document.addEventListener("keydown", (ev) => {
-  if (ev.key !== "Escape") return;
-  if (!$("http-config-dialog").classList.contains("hidden")) closeHttpConfigDialog();
-  else if (!$("admin-dialog").classList.contains("hidden")) closeAdminDialog();
-});
-
 function showShutdownNotice() {
   state.shuttingDown = true;
   state.user = null;
-  stopConnPoll();
-  stopLogStream();
-  stopFopStream();
-  stopPresence();
-  stopIdlePoll();
-  stopStatusStream();
-  stopStatusPoll();
-  $("main").classList.add("hidden");
-  $("topbar").classList.add("hidden");
+  stopAllStreams();
+  $("app-shell").classList.add("hidden");
   $("offline").classList.add("hidden");
   $("login").classList.add("hidden");
-  $("http-config-dialog").classList.add("hidden");
-  $("admin-dialog").classList.add("hidden");
   $("user-dialog").classList.add("hidden");
   $("shutdown-notice").classList.remove("hidden");
 }
 
 // ---------- 系统服务（fftpd） ----------
 
-const SYS_ACT_LABELS = {
-  start: "启动 fftpd",
-  stop: "停止 fftpd",
-  restart: "重启 fftpd",
-  install: "安装/修复服务",
-  uninstall: "卸载服务",
-  "autostart-on": "开启开机自启",
-  "autostart-off": "关闭开机自启",
+const SYS_ACT_KEYS = {
+  start: "fftpdService.start",
+  stop: "fftpdService.stop",
+  restart: "fftpdService.restart",
+  install: "fftpdService.install",
+  uninstall: "fftpdService.uninstall",
+  "autostart-on": "fftpdService.autostartOn",
+  "autostart-off": "fftpdService.autostartOff",
 };
+
+function renderSystemService(s) {
+  lastSysStatus = s;
+  $("sys-svc-platform").textContent = s.platform || t("common.na");
+  $("sys-svc-detail").textContent = s.detail || t("common.na");
+  const badge = $("sys-svc-badge");
+  if (!s.installed) {
+    badge.textContent = t("common.notInstalled");
+    badge.className = "badge off";
+  } else if (s.running) {
+    badge.textContent = s.autostart ? t("fftpdService.runningAutostart") : t("common.running");
+    badge.className = "badge on";
+  } else {
+    badge.textContent = s.autostart ? t("fftpdService.installedNotRunningAutostart") : t("fftpdService.installedNotRunning");
+    badge.className = "badge off";
+  }
+}
 
 async function loadSystemService() {
   try {
     const s = await api("/api/system-service/status");
-    $("sys-svc-platform").textContent = s.platform || "—";
-    $("sys-svc-detail").textContent = s.detail || "—";
-    const badge = $("sys-svc-badge");
-    if (!s.installed) {
-      badge.textContent = "未安装";
-      badge.className = "badge off";
-    } else if (s.running) {
-      badge.textContent = s.autostart ? "运行中 · 自启" : "运行中";
-      badge.className = "badge on";
-    } else {
-      badge.textContent = s.autostart ? "已安装 · 未运行 · 自启" : "已安装 · 未运行";
-      badge.className = "badge off";
-    }
+    renderSystemService(s);
   } catch (e) {
-    $("sys-svc-badge").textContent = "检测失败";
+    lastSysStatus = null;
+    $("sys-svc-badge").textContent = t("fftpdService.checkFailed");
     $("sys-svc-badge").className = "badge off";
     $("sys-svc-detail").textContent = errMsg(e);
   }
@@ -463,17 +560,17 @@ $("sys-refresh").addEventListener("click", loadSystemService);
 document.querySelectorAll("[data-sys-act]").forEach((btn) => {
   btn.addEventListener("click", async () => {
     const act = btn.dataset.sysAct;
-    const label = SYS_ACT_LABELS[act] || act;
+    const label = t(SYS_ACT_KEYS[act] || act);
     const needsConfirm = ["uninstall", "autostart-off", "stop", "restart"].includes(act);
-    if (needsConfirm && !confirm(`确认${label}？`)) return;
+    if (needsConfirm && !confirm(t("misc.confirmSysAction", { action: label }))) return;
     btn.disabled = true;
     btn.classList.add("busy");
     try {
       const r = await api("/api/system-service/" + act, { method: "POST" });
-      toast((r.message || label + "完成") + (r.output ? "：" + r.output : ""));
+      toast((r.message || t("misc.sysActionDone", { action: label })) + (r.output ? "：" + r.output : ""));
       setTimeout(() => { loadSystemService(); refreshStatus(); }, 800);
     } catch (e) {
-      toast(errMsg(e), true);
+      toast(t("misc.sysActionFailed", { action: label }) + "：" + errMsg(e), true);
     } finally {
       btn.disabled = false;
       btn.classList.remove("busy");
@@ -481,6 +578,7 @@ document.querySelectorAll("[data-sys-act]").forEach((btn) => {
   });
 });
 
+// ---------- 服务状态流 ----------
 
 let statusStreamEs = null;
 let statusStreamTimer = null;
@@ -500,25 +598,16 @@ function connectStatusStream() {
   es.addEventListener("service_state", (ev) => {
     let payload;
     try { payload = JSON.parse(ev.data); } catch (_) { return; }
-    // 1) 直接按广播更新协议服务徽章（不绕 HTTP，最快）
     updateServiceBadges(payload.ftp_running, payload.sftp_running);
-    // 2) 若变更目标是 all，通常意味着配置热重载，顺带刷新配置页（若可见）
-    if (document.querySelector("#tab-config:not(.hidden)")) {
-      // 不强制 reloadConfigPage — 配置表单项里端口/绑定 IP 不会因重载改变，
-      // 只需要确保保存后的数据与内存态一致；静默拉一次足够
+    if (document.querySelector("#page-config-ftp:not(.hidden), #page-config-sftp:not(.hidden)")) {
       api("/api/config").then((r) => {
         if (r && typeof r.content === "string") fillConfigForm(r.content);
       }).catch(() => {});
     }
-    // 3) OS 级 fftpd 服务状态（system-service）不随协议服务状态变更，
-    //    只有浏览器主动点 OS 按钮才变，因此不在此自动刷新；
-    //    但若事件附带的 ftp_running/sftp_running 为 false，说明守护进程
-    //    可能整体停了，此时顺带检查 OS 级服务状态
     if (!payload.ftp_running && !payload.sftp_running) loadSystemService();
   });
 
   es.addEventListener("notice", (ev) => {
-    // 广播通道积压等提示，静默忽略
     console.warn("[status] " + String(ev.data));
   });
 
@@ -530,7 +619,6 @@ function connectStatusStream() {
     es.close();
     statusStreamEs = null;
     if (state.shuttingDown) return;
-    // 指数退避，最大 15s
     const delay = Math.min(15000, statusStreamBackoff);
     statusStreamBackoff = Math.min(15000, statusStreamBackoff * 2);
     statusStreamTimer = setTimeout(connectStatusStream, delay);
@@ -543,9 +631,9 @@ function stopStatusStream() {
 }
 
 function updateServiceBadges(ftpRunning, sftpRunning) {
-  $("ftp-badge").textContent = ftpRunning ? "运行中" : "已停止";
+  $("ftp-badge").textContent = ftpRunning ? t("common.running") : t("common.stopped");
   $("ftp-badge").className = "badge " + (ftpRunning ? "on" : "off");
-  $("sftp-badge").textContent = sftpRunning ? "运行中" : "已停止";
+  $("sftp-badge").textContent = sftpRunning ? t("common.running") : t("common.stopped");
   $("sftp-badge").className = "badge " + (sftpRunning ? "on" : "off");
   updateServiceToggle("ftp", ftpRunning);
   updateServiceToggle("sftp", sftpRunning);
@@ -555,9 +643,13 @@ function updateServiceBadges(ftpRunning, sftpRunning) {
 function updateServiceToggle(svc, running) {
   const btn = document.querySelector(`[data-svc-toggle="${svc}"]`);
   if (!btn) return;
-  btn.dataset.act = running ? "stop" : "start";
-  btn.textContent = running ? "停止" : "启动";
-  btn.title = `${running ? "停止" : "启动"} ${svc.toUpperCase()} 服务`;
+  const action = running ? "stop" : "start";
+  btn.dataset.act = action;
+  btn.textContent = t(running ? "common.stop" : "common.start");
+  btn.title = t("fileService.toggleTitle", {
+    action: t(running ? "common.stop" : "common.start"),
+    service: svc.toUpperCase(),
+  });
 }
 
 // ---------- 服务状态与操作 ----------
@@ -565,37 +657,37 @@ function updateServiceToggle(svc, running) {
 async function refreshStatus() {
   try {
     const st = await api("/api/status");
+    lastStatus = st;
     updateServiceBadges(st.ftp_running, st.sftp_running);
     fillIdentity(st);
     setOffline(false);
   } catch (_) { /* 离线横幅已处理 */ }
 }
 
-// 5s 纯被动状态兜底（只在服务页/关于页可见时生效），其余时间改由 SSE 驱动
 let statusPollTimer = null;
 function startStatusPoll() {
   stopStatusPoll();
   statusPollTimer = setInterval(() => {
-    const serviceVisible = !$("tab-service").classList.contains("hidden");
-    if (serviceVisible) refreshStatus();
+    if (state.page === "file-service") refreshStatus();
   }, 5000);
 }
 function stopStatusPoll() {
   if (statusPollTimer) { clearInterval(statusPollTimer); statusPollTimer = null; }
 }
 
-// FTP/SFTP 启停合并按钮：根据当前状态发送 start 或 stop
 document.querySelectorAll("[data-svc-toggle]").forEach((btn) => {
   btn.addEventListener("click", async () => {
     const svc = btn.dataset.svcToggle;
     const act = btn.dataset.act === "stop" ? "stop" : "start";
     const label = svc.toUpperCase();
-    if (act === "stop" && !confirm(`确认停止 ${label} 服务？`)) return;
+    if (act === "stop" && !confirm(t("fileService.stopConfirm", { service: label }))) return;
     btn.disabled = true;
     try {
       await api("/api/service/" + act, { method: "POST", body: { which: svc } });
-      toast(`${label} ${act === "stop" ? "停止" : "启动"}指令已发送`);
-      // 由 SSE 自动刷新状态，兜底 1.5s 后再轮一次保证按钮态同步
+      toast(t("misc.serviceCommandSent", {
+        service: label,
+        action: act === "stop" ? t("common.stop") : t("common.start"),
+      }));
       setTimeout(refreshStatus, 1500);
     } catch (e) {
       toast(errMsg(e), true);
@@ -608,40 +700,90 @@ document.querySelectorAll("[data-svc-toggle]").forEach((btn) => {
 document.querySelectorAll("[data-svc]").forEach((btn) => {
   btn.addEventListener("click", async () => {
     const { svc, act } = btn.dataset;
-    if (act !== "start" && !confirm(`确认${act === "stop" ? "停止" : "重启"} ${svc === "all" ? "全部服务" : svc.toUpperCase()} 服务？`)) return;
+    const serviceName = svc === "all" ? t("common.all") : svc.toUpperCase();
+    if (act !== "start" && !confirm(t("fileService.actionConfirm", {
+      action: act === "stop" ? t("common.stop") : t("common.restart"),
+      service: serviceName,
+    }))) return;
     try {
       await api("/api/service/" + act, { method: "POST", body: { which: svc } });
-      toast(`${svc === "all" ? "全部服务" : svc.toUpperCase()} ${act} 指令已发送`);
-      // 由 SSE 自动刷新状态，兜底 1.5s 后再轮一次保证按钮态同步
+      toast(t("misc.serviceCommandSent", {
+        service: serviceName,
+        action: act === "stop" ? t("common.stop") : act === "restart" ? t("common.restart") : t("common.start"),
+      }));
       setTimeout(refreshStatus, 1500);
     } catch (e) { toast(errMsg(e), true); }
   });
 });
 
+// ---------- fftp-http 服务信息 / 关于 ----------
+
+let healthCache = null;
+
+async function loadHealth() {
+  try {
+    const res = await fetch("/api/health", { credentials: "same-origin" });
+    if (res.ok) healthCache = await res.json();
+  } catch (_) { /* 忽略 */ }
+}
+
+function renderHttpServiceInfo() {
+  $("http-url").textContent = location.origin;
+  $("http-user").textContent = state.user || t("common.na");
+  $("http-version").textContent = healthCache && healthCache.version ? healthCache.version : t("common.na");
+}
+
+async function loadHttpServiceInfo() {
+  if (!healthCache) await loadHealth();
+  renderHttpServiceInfo();
+}
+
+async function loadAboutInfo() {
+  if (!healthCache) await loadHealth();
+  if (!lastSysStatus) await loadSystemService();
+  const httpVersion = healthCache && healthCache.version ? healthCache.version : t("common.na");
+  $("about-version").textContent = httpVersion;
+  $("about-http-version").textContent = healthCache && healthCache.version ? "v" + healthCache.version : t("common.na");
+  $("about-platform").textContent =
+    (lastSysStatus && lastSysStatus.platform) || navigator.platform || t("common.unknown");
+  if (!lastStatus) {
+    try {
+      const st = await api("/api/status");
+      lastStatus = st;
+      fillIdentity(st);
+    } catch (_) { /* 忽略 */ }
+  }
+  $("about-fftpd-version").textContent = lastStatus && lastStatus.version
+    ? "v" + lastStatus.version
+    : t("common.na");
+}
+
 // ---------- SSE 实时流（程序日志 / 文件操作共用骨架） ----------
 
 function createStream(cfg) {
-  // cfg: { url, eventName, tabId, stateEl, pauseBtn, clearBtn,
-  //        onEntry(entry), onNotice(text), onReset() }
   const st = { es: null, paused: false, timer: null };
-  const active = () => !$("tab-" + cfg.tabId).classList.contains("hidden");
+  const active = () => !$("page-" + cfg.pageId).classList.contains("hidden");
 
   function connect() {
     const es = new EventSource(cfg.url);
     st.es = es;
     es.addEventListener(cfg.eventName, (ev) => {
-      try { cfg.onEntry(JSON.parse(ev.data)); } catch (_) { /* 忽略坏帧 */ }
+      try {
+        const entry = JSON.parse(ev.data);
+        if (cfg.filterEntry && !cfg.filterEntry(entry)) return;
+        cfg.onEntry(entry);
+      } catch (_) { /* 忽略坏帧 */ }
     });
     es.addEventListener("notice", (ev) => cfg.onNotice(String(ev.data)));
-    es.onopen = () => { cfg.stateEl.textContent = "已连接"; };
+    es.onopen = () => { cfg.stateEl.textContent = t("common.connected"); };
     es.onerror = () => {
       es.close();
       st.es = null;
       if (st.paused || !active()) {
-        cfg.stateEl.textContent = "已断开";
+        cfg.stateEl.textContent = t("logs.disconnected");
         return;
       }
-      cfg.stateEl.textContent = "连接断开，2 秒后重连…";
+      cfg.stateEl.textContent = t("logs.reconnectIn");
       st.timer = setTimeout(connect, 2000);
     };
   }
@@ -649,8 +791,8 @@ function createStream(cfg) {
   function start() {
     if (st.es || !state.user) return;
     st.paused = false;
-    cfg.pauseBtn.textContent = "暂停";
-    cfg.stateEl.textContent = "连接中…";
+    cfg.pauseBtn.textContent = t("common.pause");
+    cfg.stateEl.textContent = t("common.connecting");
     cfg.onReset();
     connect();
   }
@@ -667,13 +809,13 @@ function createStream(cfg) {
       cfg.onReset();
       connect();
       st.paused = false;
-      cfg.pauseBtn.textContent = "暂停";
+      cfg.pauseBtn.textContent = t("common.pause");
     } else {
       st.paused = true;
       clearTimeout(st.timer);
       if (st.es) { st.es.close(); st.es = null; }
-      cfg.pauseBtn.textContent = "继续";
-      cfg.stateEl.textContent = "已暂停";
+      cfg.pauseBtn.textContent = t("common.resume");
+      cfg.stateEl.textContent = t("logs.paused");
     }
   });
   cfg.clearBtn.addEventListener("click", cfg.onReset);
@@ -681,14 +823,17 @@ function createStream(cfg) {
   return { start, stop };
 }
 
-// ---------- 程序日志：实时流（左，与文件操作日志页同款表格样式） ----------
+// ---------- 程序日志表格 ----------
 
 function buildLogTable() {
   const table = document.createElement("table");
   table.className = "optable";
   table.innerHTML =
-    "<thead><tr><th>时间</th><th>级别</th><th>来源</th><th>用户</th><th>客户端</th>" +
-    "<th>操作</th><th>消息</th></tr></thead><tbody></tbody>";
+    "<thead><tr><th data-i18n=\"logs.colTime\"></th><th data-i18n=\"logs.colLevel\"></th>" +
+    "<th data-i18n=\"logs.colSource\"></th><th data-i18n=\"logs.colUser\"></th>" +
+    "<th data-i18n=\"logs.colClient\"></th><th data-i18n=\"logs.colAction\"></th>" +
+    "<th data-i18n=\"logs.colMessage\"></th></tr></thead><tbody></tbody>";
+  window.I18N.apply(table);
   return table;
 }
 
@@ -697,14 +842,13 @@ function logRow(entry) {
   const raw = [entry.timestamp, entry.level, entry.source, entry.message,
     entry.client_ip, entry.username, entry.action].filter(Boolean).join(" ");
   tr.dataset.filter = raw;
-  tr.classList.toggle("filtered", !matchesFilter(raw, $("log-filter").value));
   tr.innerHTML =
     `<td>${escapeHtml(fmtTime(entry.timestamp))}</td>` +
     `<td class="lvl-${escapeHtml(entry.level)}">${escapeHtml(entry.level)}</td>` +
     `<td>${escapeHtml(entry.source)}</td>` +
-    `<td>${escapeHtml(entry.username || "—")}</td>` +
-    `<td>${escapeHtml(entry.client_ip || "—")}</td>` +
-    `<td>${escapeHtml(entry.action || "—")}</td>` +
+    `<td>${escapeHtml(entry.username || t("common.na"))}</td>` +
+    `<td>${escapeHtml(entry.client_ip || t("common.na"))}</td>` +
+    `<td>${escapeHtml(entry.action || t("common.na"))}</td>` +
     `<td class="path">${escapeHtml(entry.message)}</td>`;
   return tr;
 }
@@ -722,11 +866,13 @@ function applyTableFilter(wrap, query) {
 
 $("log-filter").addEventListener("input", () => applyTableFilter($("log-view"), $("log-filter").value));
 $("logfile-filter").addEventListener("input", () => applyTableFilter($("logfile-view"), $("logfile-filter").value));
+$("hlog-filter").addEventListener("input", () => applyTableFilter($("hlog-view"), $("hlog-filter").value));
+$("hlogfile-filter").addEventListener("input", () => applyTableFilter($("hlogfile-view"), $("hlogfile-filter").value));
 $("fop-filter").addEventListener("input", () => applyTableFilter($("fop-live"), $("fop-filter").value));
 $("fileop-filter").addEventListener("input", () => applyTableFilter($("fileop-view"), $("fileop-filter").value));
 
-function appendLog(entry) {
-  const wrap = $("log-view");
+function appendLogTo(wrapId, entry, autoscrollId) {
+  const wrap = $(wrapId);
   let table = wrap.querySelector("table");
   if (!table) {
     wrap.textContent = "";
@@ -736,11 +882,11 @@ function appendLog(entry) {
   const tbody = table.tBodies[0];
   tbody.appendChild(logRow(entry));
   while (tbody.rows.length > 5000) tbody.deleteRow(0);
-  if ($("log-autoscroll").checked) wrap.scrollTop = wrap.scrollHeight;
+  if ($(autoscrollId).checked) wrap.scrollTop = wrap.scrollHeight;
 }
 
-function appendSysLine(text) {
-  const wrap = $("log-view");
+function appendSysLineTo(wrapId, text) {
+  const wrap = $(wrapId);
   const p = document.createElement("p");
   p.className = "hint";
   p.textContent = "— " + text + " —";
@@ -748,31 +894,52 @@ function appendSysLine(text) {
   wrap.scrollTop = wrap.scrollHeight;
 }
 
+function appendLog(entry) { appendLogTo("log-view", entry, "log-autoscroll"); }
+function appendHttpLog(entry) { appendLogTo("hlog-view", entry, "hlog-autoscroll"); }
+
 const logStream = createStream({
   url: "/api/logs/stream?tail=200",
   eventName: "log",
-  tabId: "proglog",
+  pageId: "log-fftpd",
   stateEl: $("log-state"),
   pauseBtn: $("log-pause"),
   clearBtn: $("log-clear"),
   onEntry: appendLog,
-  onNotice: appendSysLine,
+  onNotice: (text) => appendSysLineTo("log-view", text),
   onReset: () => { $("log-view").textContent = ""; },
 });
 const startLogStream = logStream.start;
 const stopLogStream = logStream.stop;
 
-// ---------- 程序日志：历史文件（右，下拉选择） ----------
+const httpLogStream = createStream({
+  url: "/api/logs/stream?tail=200",
+  eventName: "log",
+  pageId: "log-http",
+  stateEl: $("hlog-state"),
+  pauseBtn: $("hlog-pause"),
+  clearBtn: $("hlog-clear"),
+  filterEntry: (entry) => String(entry.source || "").toLowerCase().includes("gui_audit"),
+  onEntry: appendHttpLog,
+  onNotice: (text) => appendSysLineTo("hlog-view", text),
+  onReset: () => { $("hlog-view").textContent = ""; },
+});
+const startHttpLogStream = httpLogStream.start;
+const stopHttpLogStream = httpLogStream.stop;
 
-async function loadLogFileList() {
-  const sel = $("logfile-select");
-  const view = $("logfile-view");
+// ---------- 日志历史文件（程序日志 / fftp-http 审计 / 文件操作） ----------
+
+async function loadLogFiles(cfg) {
+  const sel = $(cfg.selectId);
+  const view = $(cfg.viewId);
   try {
-    const { files } = await api("/api/logs/files");
+    const { files } = await api(cfg.filesApi);
     sel.textContent = "";
     if (!files.length) {
-      sel.innerHTML = '<option value="">（暂无日志文件）</option>';
-      view.textContent = "（暂无日志文件）";
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = t(cfg.emptyFilesKey);
+      sel.appendChild(opt);
+      view.textContent = t(cfg.emptyFilesKey);
       return;
     }
     for (const f of files) {
@@ -782,42 +949,100 @@ async function loadLogFileList() {
       opt.title = f.path;
       sel.appendChild(opt);
     }
-    loadLogFileContent();
+    await loadLogContent(cfg);
   } catch (e) {
-    sel.innerHTML = '<option value="">加载失败</option>';
-    view.textContent = "加载失败：" + errMsg(e);
+    sel.textContent = "";
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = t("common.loading");
+    sel.appendChild(opt);
+    view.textContent = t("logs.loadFailed", { error: errMsg(e) });
   }
 }
 
-async function loadLogFileContent() {
-  const sel = $("logfile-select");
+async function loadLogContent(cfg) {
+  const sel = $(cfg.selectId);
   const path = sel.value;
   if (!path) return;
-  const view = $("logfile-view");
-  view.textContent = "加载中…";
+  const view = $(cfg.viewId);
+  view.textContent = t("common.loading");
   try {
-    const { entries } = await api("/api/logs/content", {
+    const { entries } = await api(cfg.contentApi, {
       method: "POST",
-      body: { path, count: parseInt($("logfile-count").value, 10) },
+      body: { path, count: parseInt($(cfg.countId).value, 10) },
     });
+    const rows = cfg.filterEntry ? entries.filter(cfg.filterEntry) : entries;
     view.textContent = "";
-    if (!entries.length) { view.textContent = "（无记录）"; return; }
-    const table = buildLogTable();
+    if (!rows.length) { view.textContent = t(cfg.emptyContentKey); return; }
+    const table = cfg.tableBuilder();
     const tbody = table.tBodies[0];
-    for (const e of entries) tbody.appendChild(logRow(e));
+    for (const e of rows) tbody.appendChild(cfg.rowBuilder(e));
     view.appendChild(table);
-    applyTableFilter(view, $("logfile-filter").value);
+    applyTableFilter(view, $(cfg.filterId).value);
     view.scrollTop = view.scrollHeight;
   } catch (e) {
-    view.textContent = "加载失败：" + errMsg(e);
+    view.textContent = t("logs.loadFailed", { error: errMsg(e) });
   }
 }
+
+const PROGRAM_LOG_CFG = {
+  selectId: "logfile-select",
+  viewId: "logfile-view",
+  countId: "logfile-count",
+  filterId: "logfile-filter",
+  filesApi: "/api/logs/files",
+  contentApi: "/api/logs/content",
+  emptyFilesKey: "logs.noFiles",
+  emptyContentKey: "logs.noRecords",
+  tableBuilder: buildLogTable,
+  rowBuilder: logRow,
+};
+
+const HTTP_LOG_CFG = {
+  selectId: "hlogfile-select",
+  viewId: "hlogfile-view",
+  countId: "hlogfile-count",
+  filterId: "hlogfile-filter",
+  filesApi: "/api/logs/files",
+  contentApi: "/api/logs/content",
+  emptyFilesKey: "logs.noFiles",
+  emptyContentKey: "logs.httpEmpty",
+  filterEntry: (entry) => String(entry.source || "").toLowerCase().includes("gui_audit"),
+  tableBuilder: buildLogTable,
+  rowBuilder: logRow,
+};
+
+const FILEOP_LOG_CFG = {
+  selectId: "fileop-select",
+  viewId: "fileop-view",
+  countId: "fileop-count",
+  filterId: "fileop-filter",
+  filesApi: "/api/fileop/files",
+  contentApi: "/api/fileop/content",
+  emptyFilesKey: "logs.noFileOps",
+  emptyContentKey: "logs.noRecords",
+  tableBuilder: buildOpTable,
+  rowBuilder: opRow,
+};
+
+function loadLogFileList() { return loadLogFiles(PROGRAM_LOG_CFG); }
+function loadHttpLogFileList() { return loadLogFiles(HTTP_LOG_CFG); }
+function loadFileOpList() { return loadLogFiles(FILEOP_LOG_CFG); }
+function loadLogFileContent() { return loadLogContent(PROGRAM_LOG_CFG); }
+function loadHttpLogContent() { return loadLogContent(HTTP_LOG_CFG); }
+function loadFileOpContent() { return loadLogContent(FILEOP_LOG_CFG); }
 
 $("logfile-refresh").addEventListener("click", loadLogFileContent);
 $("logfile-count").addEventListener("change", loadLogFileContent);
 $("logfile-select").addEventListener("change", loadLogFileContent);
+$("hlogfile-refresh").addEventListener("click", loadHttpLogContent);
+$("hlogfile-count").addEventListener("change", loadHttpLogContent);
+$("hlogfile-select").addEventListener("change", loadHttpLogContent);
+$("fileop-refresh").addEventListener("click", loadFileOpContent);
+$("fileop-count").addEventListener("change", loadFileOpContent);
+$("fileop-select").addEventListener("change", loadFileOpContent);
 
-// ---------- 文件日志：实时流（左） ----------
+// ---------- 文件操作日志表格 ----------
 
 const FOP_LIVE_MAX = 500;
 
@@ -825,8 +1050,12 @@ function buildOpTable() {
   const table = document.createElement("table");
   table.className = "optable";
   table.innerHTML =
-    "<thead><tr><th>时间</th><th>用户</th><th>客户端</th><th>操作</th><th>路径</th>" +
-    "<th>大小</th><th>协议</th><th>结果</th><th>消息</th></tr></thead><tbody></tbody>";
+    "<thead><tr><th data-i18n=\"logs.colTime\"></th><th data-i18n=\"logs.colUser\"></th>" +
+    "<th data-i18n=\"logs.colClient\"></th><th data-i18n=\"logs.colOperation\"></th>" +
+    "<th data-i18n=\"logs.colPath\"></th><th data-i18n=\"logs.colSize\"></th>" +
+    "<th data-i18n=\"logs.colProtocol\"></th><th data-i18n=\"logs.colResult\"></th>" +
+    "<th data-i18n=\"logs.colMessage\"></th></tr></thead><tbody></tbody>";
+  window.I18N.apply(table);
   return table;
 }
 
@@ -834,9 +1063,8 @@ function opRow(e) {
   const tr = document.createElement("tr");
   tr.dataset.filter = [
     e.timestamp, e.username, e.client_ip, e.operation, e.file_path,
-    e.file_size, e.protocol, e.success ? "成功" : "失败", e.message,
+    e.file_size, e.protocol, e.success ? t("common.success") : t("common.failed"), e.message,
   ].filter((v) => v != null).join(" ");
-  tr.classList.toggle("filtered", !matchesFilter(tr.dataset.filter, $("fop-filter").value));
   tr.innerHTML =
     `<td>${escapeHtml(fmtTime(e.timestamp))}</td>` +
     `<td>${escapeHtml(e.username)}</td>` +
@@ -845,8 +1073,9 @@ function opRow(e) {
     `<td class="path">${escapeHtml(e.file_path)}</td>` +
     `<td>${escapeHtml(fmtSize(e.file_size))}</td>` +
     `<td>${escapeHtml(e.protocol)}</td>` +
-    `<td class="${e.success ? "op-ok" : "op-fail"}">${e.success ? "成功" : "失败"}</td>` +
+    `<td class="${e.success ? "op-ok" : "op-fail"}"><span data-i18n="${e.success ? "common.success" : "common.failed"}"></span></td>` +
     `<td class="path">${escapeHtml(e.message)}</td>`;
+  window.I18N.apply(tr);
   return tr;
 }
 
@@ -864,19 +1093,12 @@ function appendFopEntry(entry) {
   if ($("fop-autoscroll").checked) wrap.scrollTop = wrap.scrollHeight;
 }
 
-function appendFopNotice(text) {
-  const wrap = $("fop-live");
-  const p = document.createElement("p");
-  p.className = "hint";
-  p.textContent = "— " + text + " —";
-  wrap.appendChild(p);
-  wrap.scrollTop = wrap.scrollHeight;
-}
+function appendFopNotice(text) { appendSysLineTo("fop-live", text); }
 
 const fopStream = createStream({
   url: "/api/fileop/stream?tail=100",
   eventName: "fileop",
-  tabId: "filelog",
+  pageId: "filelog",
   stateEl: $("fop-state"),
   pauseBtn: $("fop-pause"),
   clearBtn: $("fop-clear"),
@@ -887,67 +1109,12 @@ const fopStream = createStream({
 const startFopStream = fopStream.start;
 const stopFopStream = fopStream.stop;
 
-// ---------- 文件日志：历史文件（右，下拉选择） ----------
-
-async function loadFileOpList() {
-  const sel = $("fileop-select");
-  const view = $("fileop-view");
-  try {
-    const { files } = await api("/api/fileop/files");
-    sel.textContent = "";
-    if (!files.length) {
-      sel.innerHTML = '<option value="">（暂无文件操作日志）</option>';
-      view.textContent = "（暂无文件操作日志）";
-      return;
-    }
-    for (const f of files) {
-      const opt = document.createElement("option");
-      opt.value = f.path;
-      opt.textContent = f.name;
-      opt.title = f.path;
-      sel.appendChild(opt);
-    }
-    loadFileOpContent();
-  } catch (e) {
-    sel.innerHTML = '<option value="">加载失败</option>';
-    view.textContent = "加载失败：" + errMsg(e);
-  }
-}
-
-async function loadFileOpContent() {
-  const sel = $("fileop-select");
-  const path = sel.value;
-  if (!path) return;
-  const view = $("fileop-view");
-  view.textContent = "加载中…";
-  try {
-    const { entries } = await api("/api/fileop/content", {
-      method: "POST",
-      body: { path, count: parseInt($("fileop-count").value, 10) },
-    });
-    view.textContent = "";
-    if (!entries.length) { view.textContent = "（无记录）"; return; }
-    const table = buildOpTable();
-    const tbody = table.tBodies[0];
-    for (const e of entries) tbody.appendChild(opRow(e));
-    view.appendChild(table);
-    applyTableFilter(view, $("fileop-filter").value);
-    view.scrollTop = view.scrollHeight;
-  } catch (e) {
-    view.textContent = "加载失败：" + errMsg(e);
-  }
-}
-
-$("fileop-refresh").addEventListener("click", loadFileOpContent);
-$("fileop-count").addEventListener("change", loadFileOpContent);
-$("fileop-select").addEventListener("change", loadFileOpContent);
-
-// ---------- 配置页（日志设置卡片 + config.toml 表单化） ----------
+// ---------- 配置页（config.toml 表单化 + 日志设置） ----------
 
 const LOG_LEVELS = ["error", "warn", "info", "debug", "trace"];
-let cfgToml = ""; // 最近一次拉取的 config.toml 原文（保存时补齐表单外字段）
+let cfgToml = "";
 
-// 轻量解析 config.toml：段名（如 "ftp"、"ftp.ftps"）→ { 键: 值 }（值均为标量/数组）
+// 轻量解析 config.toml：段名（如 "ftp"、"ftp.ftps"）→ { 键: 值 }
 function parseTomlSections(toml) {
   const secs = { "": {} };
   let cur = "";
@@ -989,8 +1156,11 @@ async function loadConfigPage() {
   } catch (_) { /* 离线横幅已处理 */ }
 }
 
-async function refreshCfgToml() {
-  try { cfgToml = (await api("/api/config")).content; } catch (_) { /* 忽略 */ }
+async function loadLogSettings() {
+  try {
+    const content = (await api("/api/config")).content;
+    fillLogForm(content);
+  } catch (_) { /* 离线横幅已处理 */ }
 }
 
 // 日志设置卡片（[logging]；独立保存走 /api/log-config，热生效不重启服务）
@@ -1004,13 +1174,13 @@ function fillLogForm(content) {
   $("lc-gui").checked = lg.enable_gui_logging !== false;
 }
 
-$("lc-reload").addEventListener("click", loadConfigPage);
+$("lc-reload").addEventListener("click", loadLogSettings);
 
 $("lc-save").addEventListener("click", async () => {
   const mb = parseInt($("lc-size").value, 10);
   const files = parseInt($("lc-files").value, 10);
-  if (!Number.isFinite(mb) || mb < 1) { toast("单文件上限（MB）必须为正整数", true); return; }
-  if (!Number.isFinite(files) || files < 1) { toast("保留文件数必须为正整数", true); return; }
+  if (!Number.isFinite(mb) || mb < 1) { toast(t("logs.maxSizeInvalid"), true); return; }
+  if (!Number.isFinite(files) || files < 1) { toast(t("logs.maxFilesInvalid"), true); return; }
   try {
     await api("/api/log-config", {
       method: "PUT",
@@ -1022,12 +1192,12 @@ $("lc-save").addEventListener("click", async () => {
         enable_gui_logging: $("lc-gui").checked,
       },
     });
-    refreshCfgToml();
-    toast("日志设置已保存");
+    toast(t("logs.settingsSaved"));
+    loadLogSettings();
   } catch (e) { toast(errMsg(e), true); }
 });
 
-// FTP / FTPS / SFTP / 安全：表单 → TOML → SaveConfig（fftpd 校验并热重载）
+// FTP / FTPS / SFTP / 安全：表单 → TOML → SaveConfig
 function fillConfigForm(content) {
   const s = parseTomlSections(content);
   const ftp = s["ftp"] || {}, ftps = s["ftp.ftps"] || {}, sftp = s["sftp"] || {}, sec = s["security"] || {};
@@ -1088,29 +1258,28 @@ function buildConfigToml() {
   const str = (id) => $(id).value.trim();
   const q = (s) => '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
   const cidrs = (id) => str(id).split(/[\s,、]+/).filter(Boolean);
-  const reqInt = (id, label, min, max) => {
+  const reqInt = (id, labelKey, min, max) => {
     const v = parseInt($(id).value, 10);
     if (!Number.isFinite(v) || v < min || (max !== undefined && v > max)) {
-      errs.push(label);
+      errs.push(t(labelKey));
       return min;
     }
     return v;
   };
-  const port = (id, label) => reqInt(id, label, 1, 65535);
+  const port = (id, labelKey) => reqInt(id, labelKey, 1, 65535);
 
-  const lo = port("cf-passive-lo", "被动端口下限");
-  const hi = port("cf-passive-hi", "被动端口上限");
-  if (!errs.includes("被动端口下限") && !errs.includes("被动端口上限") && lo >= hi) {
-    errs.push("被动端口区间（下限 < 上限）");
+  const lo = port("cf-passive-lo", "configFtp.passiveLo");
+  const hi = port("cf-passive-hi", "configFtp.passiveHi");
+  if (!errs.includes(t("configFtp.passiveLo")) && !errs.includes(t("configFtp.passiveHi")) && lo >= hi) {
+    errs.push(t("configFtp.passiveRange"));
   }
   if ($("cf-anonymous").checked && str("cf-root")) {
-    errs.push("匿名访问与 FTP 根目录不能同时启用");
+    errs.push(t("configFtp.anonymousRootConflict"));
   }
   if (!$("cf-sftp-password").checked && !$("cf-sftp-pubkey").checked) {
-    errs.push("SFTP 至少启用一种认证方式");
+    errs.push(t("configSftp.authRequired"));
   }
 
-  // [logging] 不在表单覆盖范围内：沿用最近拉取的原文，避免整体保存时被默认值覆盖
   const lg = parseTomlSections(cfgToml)["logging"] || {};
   const lgDefault = {
     log_dir: "", log_level: "info", max_log_files: 10,
@@ -1121,16 +1290,16 @@ function buildConfigToml() {
   lines.push("[ftp]");
   lines.push(`enabled = ${$("cf-enabled").checked}`);
   lines.push(`bind_ip = ${q(str("cf-bind-ip") || "0.0.0.0")}`);
-  lines.push(`port = ${port("cf-port", "FTP 端口")}`);
+  lines.push(`port = ${port("cf-port", "configFtp.port")}`);
   lines.push(`welcome_message = ${q(str("cf-welcome"))}`);
   lines.push(`allow_anonymous = ${$("cf-anonymous").checked}`);
   lines.push(`anonymous_home = ${q(str("cf-anon-home"))}`);
   lines.push(`passive_ports = [${lo}, ${hi}]`);
-  lines.push(`max_speed_kbps = ${reqInt("cf-speed", "单连接限速", 0)}`);
+  lines.push(`max_speed_kbps = ${reqInt("cf-speed", "configFtp.speed", 0)}`);
   lines.push(`masquerade_address = ${q(str("cf-masquerade"))}`);
-  lines.push(`idle_timeout = ${reqInt("cf-idle-timeout", "空闲超时", 1)}`);
+  lines.push(`idle_timeout = ${reqInt("cf-idle-timeout", "configFtp.idleTimeout", 1)}`);
   lines.push(`ftp_root = ${q(str("cf-root"))}`);
-  lines.push(`max_sessions_per_user = ${reqInt("cf-max-sessions", "单用户最大会话", 0)}`);
+  lines.push(`max_sessions_per_user = ${reqInt("cf-max-sessions", "configFtp.maxSessions", 0)}`);
   lines.push(`allow_symlinks = ${$("cf-symlinks").checked}`);
   lines.push(`allowed_ips = [${cidrs("cf-allowed").map(q).join(", ")}]`);
   lines.push(`denied_ips = [${cidrs("cf-denied").map(q).join(", ")}]`);
@@ -1143,29 +1312,29 @@ function buildConfigToml() {
   lines.push("[sftp]");
   lines.push(`enabled = ${$("cf-sftp-enabled").checked}`);
   lines.push(`bind_ip = ${q(str("cf-sftp-bind-ip") || "0.0.0.0")}`);
-  lines.push(`port = ${port("cf-sftp-port", "SFTP 端口")}`);
+  lines.push(`port = ${port("cf-sftp-port", "configSftp.port")}`);
   lines.push(`host_key_path = ${q(str("cf-sftp-host-key"))}`);
-  lines.push(`max_auth_attempts = ${reqInt("cf-sftp-max-auth", "最大认证尝试", 1)}`);
+  lines.push(`max_auth_attempts = ${reqInt("cf-sftp-max-auth", "configSftp.maxAuth", 1)}`);
   lines.push(`password_auth = ${$("cf-sftp-password").checked}`);
   lines.push(`public_key_auth = ${$("cf-sftp-pubkey").checked}`);
-  lines.push(`login_grace_time = ${reqInt("cf-sftp-login-grace", "登录宽限时间", 1)}`);
-  lines.push(`idle_timeout = ${reqInt("cf-sftp-idle", "会话空闲超时", 1)}`);
-  lines.push(`keepalive_interval = ${reqInt("cf-sftp-keepalive", "keepalive 间隔", 0)}`);
-  lines.push(`keepalive_max = ${reqInt("cf-sftp-keepalive-max", "keepalive 次数上限", 1)}`);
-  lines.push(`max_sessions_per_user = ${reqInt("cf-sftp-sessions", "单用户最大会话", 0)}`);
-  lines.push(`max_speed_kbps = ${reqInt("cf-sftp-speed", "单连接限速", 0)}`);
+  lines.push(`login_grace_time = ${reqInt("cf-sftp-login-grace", "configSftp.loginGrace", 1)}`);
+  lines.push(`idle_timeout = ${reqInt("cf-sftp-idle", "configSftp.idle", 1)}`);
+  lines.push(`keepalive_interval = ${reqInt("cf-sftp-keepalive", "configSftp.keepalive", 0)}`);
+  lines.push(`keepalive_max = ${reqInt("cf-sftp-keepalive-max", "configSftp.keepaliveMax", 1)}`);
+  lines.push(`max_sessions_per_user = ${reqInt("cf-sftp-sessions", "configSftp.sessions", 0)}`);
+  lines.push(`max_speed_kbps = ${reqInt("cf-sftp-speed", "configSftp.speed", 0)}`);
   lines.push(`allow_symlinks = ${$("cf-sftp-symlinks").checked}`);
   lines.push(`allowed_ips = [${cidrs("cf-sftp-allowed").map(q).join(", ")}]`);
   lines.push(`denied_ips = [${cidrs("cf-sftp-denied").map(q).join(", ")}]`);
   lines.push("");
   lines.push("[security]");
-  lines.push(`max_connections = ${reqInt("cf-sec-max-conn", "全局最大并发连接", 1)}`);
-  lines.push(`max_connections_per_ip = ${reqInt("cf-sec-max-conn-ip", "单 IP 最大并发连接", 1)}`);
+  lines.push(`max_connections = ${reqInt("cf-sec-max-conn", "configFtp.secMaxConn", 1)}`);
+  lines.push(`max_connections_per_ip = ${reqInt("cf-sec-max-conn-ip", "configFtp.secMaxConnIp", 1)}`);
   lines.push(`fail2ban_enabled = ${$("cf-sec-f2b").checked}`);
-  lines.push(`fail2ban_threshold = ${reqInt("cf-sec-f2b-threshold", "触发封禁失败次数", 1)}`);
-  lines.push(`fail2ban_ban_time = ${reqInt("cf-sec-f2b-time", "封禁时长", 1)}`);
-  lines.push(`fail2ban_find_time = ${reqInt("cf-sec-f2b-find", "失败计数窗口", 1)}`);
-  lines.push(`max_login_attempts = ${reqInt("cf-sec-max-login", "最大登录尝试次数", 1)}`);
+  lines.push(`fail2ban_threshold = ${reqInt("cf-sec-f2b-threshold", "configFtp.secF2bThreshold", 1)}`);
+  lines.push(`fail2ban_ban_time = ${reqInt("cf-sec-f2b-time", "configFtp.secF2bTime", 1)}`);
+  lines.push(`fail2ban_find_time = ${reqInt("cf-sec-f2b-find", "configFtp.secF2bFind", 1)}`);
+  lines.push(`max_login_attempts = ${reqInt("cf-sec-max-login", "configFtp.secMaxLogin", 1)}`);
   lines.push("");
   lines.push("[logging]");
   for (const key of Object.keys(lgDefault)) {
@@ -1176,46 +1345,45 @@ function buildConfigToml() {
   return { toml: lines.join("\n") + "\n", errs };
 }
 
-$("config-reload").addEventListener("click", loadConfigPage);
-
-$("config-save").addEventListener("click", async () => {
+async function saveConfig() {
   const { toml, errs } = buildConfigToml();
-  if (errs.length) { toast("请修正后再保存：" + errs.join("、"), true); return; }
+  if (errs.length) { toast(t("config.fixErrors", { errors: errs.join(t("common.listSep")) }), true); return; }
   try {
     const res = await api("/api/config", { method: "PUT", body: { content: toml } });
-    // fftpd 返回规范化后的配置：回填表单与原文缓存
     if (res && typeof res.content === "string") {
       fillConfigForm(res.content);
       fillLogForm(res.content);
     } else {
-      refreshCfgToml();
+      loadLogSettings();
     }
-    toast("配置已保存");
-  } catch (e) { toast("保存失败：" + errMsg(e), true); }
-});
+    toast(t("config.saved"));
+  } catch (e) { toast(t("config.saveFailed", { error: errMsg(e) }), true); }
+}
+
+$("config-reload").addEventListener("click", loadConfigPage);
+$("sftp-config-reload").addEventListener("click", loadConfigPage);
+$("config-save").addEventListener("click", saveConfig);
+$("sftp-config-save").addEventListener("click", saveConfig);
 
 // ---------- 用户（列表 + 弹窗编辑） ----------
 
-let usersCache = null;   // 解析后的 users.json 对象 { users: { 用户名: User } }
-let editingUser = null;  // 弹窗正在编辑的用户名；null = 新增
+let usersCache = null;
+let editingUser = null;
 
 const PERM_KEYS = ["can_read", "can_list", "can_write", "can_append",
   "can_mkdir", "can_rmdir", "can_delete", "can_rename"];
-const PERM_LABELS = {
-  can_read: "读取", can_list: "列目录", can_write: "写入", can_append: "续传",
-  can_mkdir: "建目录", can_rmdir: "删目录", can_delete: "删除", can_rename: "重命名",
-};
 
 async function loadUsers() {
   try {
     const { content } = await api("/api/users");
     usersCache = JSON.parse(content);
-    if (!usersCache || typeof usersCache !== "object" || !usersCache.users) {
+    if (!usersCache || typeof usersCache !== "object" || !usersCache.users ||
+        typeof usersCache.users !== "object") {
       usersCache = { users: {} };
     }
     renderUsers();
     $("users-text").value = content;
-  } catch (e) { toast("加载用户库失败：" + errMsg(e), true); }
+  } catch (e) { toast(t("usersFftpd.loadFailed", { error: errMsg(e) }), true); }
 }
 
 function renderUsers() {
@@ -1223,25 +1391,27 @@ function renderUsers() {
   const users = usersCache.users;
   const names = Object.keys(users).sort((a, b) => a.localeCompare(b));
   if (!names.length) {
-    wrap.innerHTML = '<p class="hint">（暂无用户，点击右上角「添加用户」创建）</p>';
+    wrap.innerHTML = `<p class="hint">${escapeHtml(t("usersFftpd.empty"))}</p>`;
     return;
   }
   const table = document.createElement("table");
   table.className = "optable";
   table.innerHTML =
-    "<thead><tr><th>用户名</th><th>主目录</th><th>权限</th><th>配额</th><th>限速</th>" +
-    "<th>状态</th><th>最后登录</th><th>操作</th></tr></thead>";
+    "<thead><tr><th data-i18n=\"usersFftpd.colName\"></th><th data-i18n=\"usersFftpd.colHome\"></th>" +
+    "<th data-i18n=\"usersFftpd.colPerms\"></th><th data-i18n=\"usersFftpd.colQuota\"></th>" +
+    "<th data-i18n=\"usersFftpd.colSpeed\"></th><th data-i18n=\"usersFftpd.colStatus\"></th>" +
+    "<th data-i18n=\"usersFftpd.colLastLogin\"></th><th data-i18n=\"usersFftpd.colActions\"></th></tr></thead>";
   const tbody = document.createElement("tbody");
   for (const name of names) {
     const u = users[name];
     const p = u.permissions || {};
-    const perms = PERM_KEYS.filter((k) => p[k]).map((k) => PERM_LABELS[k]).join("、") || "—";
-    const quota = p.quota_mb != null ? escapeHtml(String(p.quota_mb)) + " MB" : "不限";
-    const speed = p.speed_limit_kbps != null ? escapeHtml(String(p.speed_limit_kbps)) + " KB/s" : "不限";
+    const perms = PERM_KEYS.filter((k) => p[k]).map((k) => t("perm." + k)).join(t("common.listSep")) || t("common.na");
+    const quota = p.quota_mb != null ? escapeHtml(String(p.quota_mb)) + " MB" : t("common.unlimited");
+    const speed = p.speed_limit_kbps != null ? escapeHtml(String(p.speed_limit_kbps)) + " KB/s" : t("common.unlimited");
     const status = u.enabled
-      ? '<span class="badge on">启用</span>'
-      : '<span class="badge off">禁用</span>';
-    const admin = u.is_admin ? '<span class="badge role">管理员</span>' : "";
+      ? '<span class="badge on"><span data-i18n="common.enabled"></span></span>'
+      : '<span class="badge off"><span data-i18n="common.disabled"></span></span>';
+    const admin = u.is_admin ? '<span class="badge role"><span data-i18n="common.admin"></span></span>' : "";
     const tr = document.createElement("tr");
     tr.innerHTML =
       `<td class="uname">${escapeHtml(name)}${admin}</td>` +
@@ -1251,20 +1421,20 @@ function renderUsers() {
       `<td>${status}</td>` +
       `<td>${escapeHtml(fmtDateTime(u.last_login))}</td>` +
       `<td class="row-actions">` +
-      `<button type="button" class="btn" data-edit="${escapeHtml(name)}">编辑</button>` +
-      `<button type="button" class="btn ghost danger-link" data-del="${escapeHtml(name)}">删除</button></td>`;
+      `<button type="button" class="btn" data-edit="${escapeHtml(name)}" data-i18n="common.edit"></button>` +
+      `<button type="button" class="btn ghost danger-link" data-del="${escapeHtml(name)}" data-i18n="common.delete"></button></td>`;
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
   wrap.textContent = "";
   wrap.appendChild(table);
+  window.I18N.apply(table);
   wrap.querySelectorAll("[data-edit]").forEach((b) =>
     b.addEventListener("click", () => openUserDialog(b.dataset.edit)));
   wrap.querySelectorAll("[data-del]").forEach((b) =>
     b.addEventListener("click", () => deleteUser(b.dataset.del)));
 }
 
-// users.json → 服务端校验落盘 + 热重载；成功返回 true
 async function saveUsersCache() {
   const content = JSON.stringify(usersCache, null, 2) + "\n";
   const res = await api("/api/users", { method: "PUT", body: { content } });
@@ -1274,12 +1444,14 @@ async function saveUsersCache() {
 function openUserDialog(name) {
   editingUser = name || null;
   const u = name && usersCache ? usersCache.users[name] : null;
-  $("user-dlg-title").textContent = name ? "编辑用户：" + name : "添加用户";
+  $("user-dlg-title").textContent = name
+    ? t("userDialog.editTitle", { name })
+    : t("userDialog.addTitle");
   $("user-dlg-err").classList.add("hidden");
   $("ud-name").value = name || "";
   $("ud-name").disabled = !!name;
   $("ud-pass").value = "";
-  $("ud-pass").placeholder = name ? "留空则不修改口令" : "登录口令";
+  $("ud-pass").placeholder = name ? t("userDialog.passwordKeep") : t("userDialog.passwordNew");
   $("ud-home").value = u ? u.home_dir : "";
   $("ud-enabled").checked = u ? u.enabled !== false : true;
   $("ud-admin").checked = u ? !!u.is_admin : false;
@@ -1297,7 +1469,6 @@ function closeUserDialog() {
   editingUser = null;
 }
 
-// 主目录候选：按当前用户名请求服务端建议（本地路径计算，不发往 fftpd）
 let homeSuggestTimer = null;
 async function refreshHomeSuggestions() {
   const name = $("ud-name").value.trim();
@@ -1312,7 +1483,6 @@ async function refreshHomeSuggestions() {
     list.innerHTML = dirs
       .map((d) => `<option value="${escapeHtml(d)}"></option>`)
       .join("");
-    // 新增用户时默认填入桌面根目录，编辑已有用户时绝不覆盖
     if (!editingUser && !$("ud-home").value.trim() && dirs.length) {
       $("ud-home").value = dirs[0];
     }
@@ -1339,16 +1509,16 @@ $("user-form").addEventListener("submit", async (ev) => {
   const name = $("ud-name").value.trim();
   const pass = $("ud-pass").value;
   const home = $("ud-home").value.trim();
-  if (!name || /[\s/\\]/.test(name)) { showDlgErr("用户名不能为空，且不能包含空白或路径分隔符"); return; }
-  if (!home) { showDlgErr("主目录不能为空"); return; }
-  if (!editingUser && !pass) { showDlgErr("请输入登录口令"); return; }
+  if (!name || /[\s/\\]/.test(name)) { showDlgErr(t("userDialog.errName")); return; }
+  if (!home) { showDlgErr(t("userDialog.errHome")); return; }
+  if (!editingUser && !pass) { showDlgErr(t("userDialog.errPass")); return; }
   try {
     const prev = editingUser ? usersCache.users[editingUser] : null;
     let password_hash;
     if (pass) {
       password_hash = (await api("/api/user-hash", { method: "POST", body: { password: pass } })).hash;
     } else {
-      password_hash = prev.password_hash; // 编辑且未填口令：沿用原哈希
+      password_hash = prev.password_hash;
     }
     const perms = {};
     for (const k of PERM_KEYS) perms[k] = $("ud-" + k).checked;
@@ -1371,38 +1541,39 @@ $("user-form").addEventListener("submit", async (ev) => {
     usersCache.users[name] = user;
     try {
       await saveUsersCache();
-      toast(editingUser ? "用户已更新：" + name : "用户已添加：" + name);
+      toast(editingUser
+        ? t("usersFftpd.updated", { name })
+        : t("usersFftpd.added", { name }));
       closeUserDialog();
       renderUsers();
     } catch (e) {
-      usersCache = JSON.parse(backup); // 保存失败：回滚前端缓存
+      usersCache = JSON.parse(backup);
       showDlgErr(errMsg(e));
     }
   } catch (e) { showDlgErr(errMsg(e)); }
 });
 
 async function deleteUser(name) {
-  if (!confirm(`确认删除用户 ${name}？将立即写入用户库并热生效。`)) return;
+  if (!confirm(t("usersFftpd.deleteConfirm", { name }))) return;
   const backup = JSON.stringify(usersCache);
   delete usersCache.users[name];
   try {
     await saveUsersCache();
-    toast("用户已删除：" + name);
+    toast(t("usersFftpd.deleted", { name }));
     renderUsers();
   } catch (e) {
     usersCache = JSON.parse(backup);
-    toast("删除失败：" + errMsg(e), true);
+    toast(t("usersFftpd.deleteFailed", { error: errMsg(e) }), true);
   }
 }
 
-// 高级模式：JSON 原文
 $("users-reload").addEventListener("click", loadUsers);
 $("users-save").addEventListener("click", async () => {
   try {
     await api("/api/users", { method: "PUT", body: { content: $("users-text").value } });
-    toast("用户库已保存");
+    toast(t("usersFftpd.saved"));
     await loadUsers();
-  } catch (e) { toast("保存失败：" + errMsg(e), true); }
+  } catch (e) { toast(t("usersFftpd.saveFailed", { error: errMsg(e) }), true); }
 });
 
 // ---------- 目录辅助 ----------
@@ -1410,31 +1581,32 @@ $("users-save").addEventListener("click", async () => {
 $("dirs-ensure").addEventListener("click", async () => {
   try {
     await api("/api/user-directories/ensure", { method: "POST" });
-    toast("已为全部用户补建主目录");
+    toast(t("usersFftpd.ensureDone"));
   } catch (e) { toast(errMsg(e), true); }
 });
 
 $("dirs-create").addEventListener("click", async () => {
   const path = $("dirs-path").value.trim();
-  if (!path) { toast("请输入目录路径", true); return; }
+  if (!path) { toast(t("usersFftpd.pathRequired"), true); return; }
   try {
     await api("/api/user-directory", { method: "POST", body: { path } });
-    toast("目录已创建：" + path);
+    toast(t("usersFftpd.dirCreated", { path }));
   } catch (e) { toast(errMsg(e), true); }
 });
 
 $("dirs-perms").addEventListener("click", async () => {
   const path = $("dirs-path").value.trim();
-  if (!path) { toast("请输入目录路径", true); return; }
+  if (!path) { toast(t("usersFftpd.pathRequired"), true); return; }
   try {
     await api("/api/directory-permissions", { method: "POST", body: { path } });
-    toast("目录权限已设置：" + path);
+    toast(t("usersFftpd.dirPermsDone", { path }));
   } catch (e) { toast(errMsg(e), true); }
 });
 
 // ---------- Web 管理员账户（fftp-http 自身登录账户） ----------
 
-let adminsCache = [];   // [{ username }]
+let adminsCache = [];
+let adminLoaded = false;
 let editingAdmin = null;
 
 function resetAdminForm() {
@@ -1442,57 +1614,53 @@ function resetAdminForm() {
   $("ad-name").value = "";
   $("ad-name").disabled = false;
   $("ad-pass").value = "";
-  $("ad-pass").placeholder = "登录口令";
-  $("ad-submit").textContent = "添加账户";
+  $("ad-pass").placeholder = t("usersHttp.passwordPlaceholder");
+  $("admin-form-title").textContent = t("usersHttp.add");
+  $("ad-submit").textContent = t("usersHttp.add");
   $("ad-cancel-edit").classList.add("hidden");
   $("admin-dlg-err").classList.add("hidden");
-}
-
-async function openAdminDialog() {
-  resetAdminForm();
-  closeHttpConfigDialog();
-  $("admin-dialog").classList.remove("hidden");
-  await loadAdmins();
-}
-
-function closeAdminDialog() {
-  $("admin-dialog").classList.add("hidden");
 }
 
 async function loadAdmins() {
   try {
     const res = await api("/api/admin-users");
     adminsCache = (res.users || []).map((u) => u.username);
+    adminLoaded = true;
     renderAdmins();
   } catch (e) {
-    $("admin-table").textContent = "加载失败：" + errMsg(e);
+    $("admin-table").textContent = t("usersHttp.loadFailed", { error: errMsg(e) });
   }
 }
 
 function renderAdmins() {
   const wrap = $("admin-table");
   if (!adminsCache.length) {
-    wrap.innerHTML = '<p class="hint">（暂无账户）</p>';
+    wrap.innerHTML = `<p class="hint">${escapeHtml(t("usersHttp.empty"))}</p>`;
     return;
   }
   const table = document.createElement("table");
   table.className = "optable";
-  table.innerHTML = "<thead><tr><th>用户名</th><th>操作</th></tr></thead>";
+  table.innerHTML =
+    "<thead><tr><th data-i18n=\"usersHttp.colName\"></th>" +
+    "<th data-i18n=\"usersHttp.colActions\"></th></tr></thead>";
   const tbody = document.createElement("tbody");
   for (const name of adminsCache) {
     const tr = document.createElement("tr");
+    const isSelf = name === state.user;
     tr.innerHTML =
       `<td class="uname">${escapeHtml(name)}` +
-      (name === state.user ? '<span class="badge role">当前</span>' : "") +
+      (isSelf ? '<span class="badge role"><span data-i18n="common.current"></span></span>' : "") +
       `</td>` +
       `<td class="row-actions">` +
-      `<button type="button" class="btn" data-aedit="${escapeHtml(name)}">编辑</button>` +
-      `<button type="button" class="btn ghost danger-link" data-adel="${escapeHtml(name)}">删除</button></td>`;
+      `<button type="button" class="btn" data-aedit="${escapeHtml(name)}" data-i18n="common.edit"></button>` +
+      (isSelf ? "" : `<button type="button" class="btn ghost danger-link" data-adel="${escapeHtml(name)}" data-i18n="common.delete"></button>`) +
+      `</td>`;
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
   wrap.textContent = "";
   wrap.appendChild(table);
+  window.I18N.apply(table);
   wrap.querySelectorAll("[data-aedit]").forEach((b) =>
     b.addEventListener("click", () => startEditAdmin(b.dataset.aedit)));
   wrap.querySelectorAll("[data-adel]").forEach((b) =>
@@ -1504,8 +1672,9 @@ function startEditAdmin(name) {
   $("ad-name").value = name;
   $("ad-name").disabled = true;
   $("ad-pass").value = "";
-  $("ad-pass").placeholder = "留空则不修改口令";
-  $("ad-submit").textContent = "更新账户";
+  $("ad-pass").placeholder = t("usersHttp.passwordKeep");
+  $("admin-form-title").textContent = t("usersHttp.update");
+  $("ad-submit").textContent = t("usersHttp.update");
   $("ad-cancel-edit").classList.remove("hidden");
   $("admin-dlg-err").classList.add("hidden");
   $("ad-pass").focus();
@@ -1517,22 +1686,21 @@ function showAdminErr(msg) {
   el.classList.remove("hidden");
 }
 
-// 保存全量列表：带 password 的条目为新增/改密，其余沿用服务端现有哈希
 async function saveAdmins(list) {
   const res = await api("/api/admin-users", { method: "PUT", body: { users: list } });
   adminsCache = (res.users || []).map((u) => u.username);
+  adminLoaded = true;
   renderAdmins();
 }
 
-$("whoami").addEventListener("click", openAdminDialog);
-$("ad-close").addEventListener("click", closeAdminDialog);
+$("whoami").addEventListener("click", () => switchPage("users-http"));
 $("ad-cancel-edit").addEventListener("click", resetAdminForm);
 
 $("admin-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const name = $("ad-name").value.trim();
   const pass = $("ad-pass").value;
-  if (!name) { showAdminErr("用户名不能为空"); return; }
+  if (!name) { showAdminErr(t("usersHttp.errName")); return; }
   const list = adminsCache.map((u) => ({ username: u }));
   if (editingAdmin) {
     if (pass) {
@@ -1540,35 +1708,47 @@ $("admin-form").addEventListener("submit", async (ev) => {
       if (entry) entry.password = pass;
     }
   } else {
-    if (!pass) { showAdminErr("请输入登录口令"); return; }
-    if (list.some((u) => u.username === name)) { showAdminErr("用户名已存在"); return; }
+    if (!pass) { showAdminErr(t("usersHttp.errPass")); return; }
+    if (list.some((u) => u.username === name)) { showAdminErr(t("usersHttp.errExists")); return; }
     list.push({ username: name, password: pass });
   }
   try {
     await saveAdmins(list);
-    toast(editingAdmin ? "账户已更新：" + editingAdmin : "账户已添加：" + name);
+    toast(editingAdmin
+      ? t("usersHttp.updated", { name: editingAdmin })
+      : t("usersHttp.added", { name }));
     resetAdminForm();
   } catch (e) { showAdminErr(errMsg(e)); }
 });
 
 async function deleteAdmin(name) {
-  if (!confirm(`确认删除 Web 管理员 ${name}？保存后立即生效，该账户将无法再登录。`)) return;
+  if (!confirm(t("usersHttp.deleteConfirm", { name }))) return;
   try {
     await saveAdmins(adminsCache.filter((u) => u !== name).map((u) => ({ username: u })));
-    toast("账户已删除：" + name);
-  } catch (e) { toast("删除失败：" + errMsg(e), true); }
+    toast(t("usersHttp.deleted", { name }));
+  } catch (e) { toast(t("usersHttp.deleteFailed", { error: errMsg(e) }), true); }
 }
+
+// ---------- 弹窗 Esc ----------
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && !$("user-dialog").classList.contains("hidden")) {
+    closeUserDialog();
+  }
+});
 
 // ---------- 启动 ----------
 
-// 刷新页面时先探测既有会话：有效则直接进入，无需重新登录。
+$("lang-select").value = window.I18N.getLocale();
+$("login-lang-select").value = window.I18N.getLocale();
+onLocaleChange();
+
 (async function start() {
   try {
     const me = await api("/api/me");
     state.user = me.username;
     await boot();
   } catch (_) {
-    // 未登录/会话过期时 api() 已弹出登录框；网络错误同样回到登录界面。
     showLogin(false);
   }
 })();
