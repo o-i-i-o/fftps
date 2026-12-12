@@ -1,3 +1,10 @@
+fftps (0.1.7) stable; urgency=medium
+
+  * 发布资产统一为平台命名：fftps-<version>-<linux|windows>-<arch>.<ext>
+  * Linux 架构统一为 x86_64 / aarch64（deb 内部 Architecture 仍为 amd64 / arm64）
+
+ -- fftps developers <developers@fftps.dev>  Sat, 12 Dec 2026 12:33:50 +0800
+
 fftps (0.1.6) stable; urgency=medium
 
   * 新增 Linux 通用 tar.gz 安装包（解压后 ./install.sh，用户级安装无需 root）
