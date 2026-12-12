@@ -526,10 +526,30 @@ const SYS_ACT_KEYS = {
   "autostart-off": "fftpdService.autostartOff",
 };
 
+function setSysToggle(btn, act, key) {
+  btn.dataset.sysAct = act;
+  btn.dataset.i18n = key;
+  btn.textContent = t(key);
+  // 启动/开启自启用主色；停止/关闭自启用普通样式
+  btn.classList.toggle("primary", act === "start" || act === "autostart-on");
+}
+
 function renderSystemService(s) {
   lastSysStatus = s;
   $("sys-svc-platform").textContent = s.platform || t("common.na");
   $("sys-svc-detail").textContent = s.detail || t("common.na");
+  const power = $("sys-power");
+  const autostart = $("sys-autostart");
+  if (s.running) {
+    setSysToggle(power, "stop", "fftpdService.stop");
+  } else {
+    setSysToggle(power, "start", "fftpdService.start");
+  }
+  if (s.autostart) {
+    setSysToggle(autostart, "autostart-off", "fftpdService.autostartOff");
+  } else {
+    setSysToggle(autostart, "autostart-on", "fftpdService.autostartOn");
+  }
   const badge = $("sys-svc-badge");
   if (!s.installed) {
     badge.textContent = t("common.notInstalled");
@@ -604,7 +624,7 @@ function connectStatusStream() {
         if (r && typeof r.content === "string") fillConfigForm(r.content);
       }).catch(() => {});
     }
-    if (!payload.ftp_running && !payload.sftp_running) loadSystemService();
+    if (state.page === "fftpd-service" || (!payload.ftp_running && !payload.sftp_running)) loadSystemService();
   });
 
   es.addEventListener("notice", (ev) => {
@@ -669,6 +689,7 @@ function startStatusPoll() {
   stopStatusPoll();
   statusPollTimer = setInterval(() => {
     if (state.page === "file-service") refreshStatus();
+    else if (state.page === "fftpd-service") loadSystemService();
   }, 5000);
 }
 function stopStatusPoll() {

@@ -136,12 +136,10 @@
             <div><label data-i18n="fftpdService.status">状态</label><span id="sys-svc-detail" class="mono">—</span></div>
           </div>
           <div class="form-actions left">
-            <button type="button" class="btn primary" data-sys-act="start" data-i18n="fftpdService.start">启动 fftpd</button>
-            <button type="button" class="btn" data-sys-act="stop" data-i18n="fftpdService.stop">停止 fftpd</button>
+            <button type="button" id="sys-power" class="btn primary" data-sys-act="start" data-i18n="fftpdService.start">启动 fftpd</button>
             <button type="button" class="btn" data-sys-act="restart" data-i18n="fftpdService.restart">重启 fftpd</button>
+            <button type="button" id="sys-autostart" class="btn" data-sys-act="autostart-on" data-i18n="fftpdService.autostartOn">开启开机自启</button>
             <button type="button" class="btn" data-sys-act="install" data-i18n="fftpdService.install">安装/修复服务</button>
-            <button type="button" class="btn" data-sys-act="autostart-on" data-i18n="fftpdService.autostartOn">开启开机自启</button>
-            <button type="button" class="btn ghost" data-sys-act="autostart-off" data-i18n="fftpdService.autostartOff">关闭开机自启</button>
             <button type="button" class="btn danger" data-sys-act="uninstall" data-i18n="fftpdService.uninstall">卸载服务</button>
             <button type="button" id="sys-refresh" class="btn ghost" data-i18n="fftpdService.refresh">刷新状态</button>
           </div>
