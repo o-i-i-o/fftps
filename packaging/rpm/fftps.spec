@@ -73,7 +73,8 @@ for runtime_dir in /run/user/[0-9]*; do
     XDG_RUNTIME_DIR="$runtime_dir" su -s /bin/sh "$user_name" \
         -c "systemctl --user daemon-reload" >/dev/null 2>&1 || :
     # $1 == 1 首次安装：开启 linger（登出后服务持续驻守）并启用启动 fftpd；
-    # 升级时只重启已启用且在运行的服务
+    # 升级：重启所有正在运行的服务（含 active 但未 enabled 的 fftp-http，
+    # 否则升级后浏览器仍由旧进程提供旧版界面）；未运行的服务保持原状。
     if [ "$1" -eq 1 ]; then
         if command -v loginctl >/dev/null 2>&1 \
             && loginctl enable-linger "$user_name" >/dev/null 2>&1; then
@@ -86,12 +87,9 @@ for runtime_dir in /run/user/[0-9]*; do
     else
         for service in fftpd fftp-http; do
             if XDG_RUNTIME_DIR="$runtime_dir" su -s /bin/sh "$user_name" \
-                -c "systemctl --user is-enabled $service" 2>/dev/null | grep -q '^enabled'; then
-                if XDG_RUNTIME_DIR="$runtime_dir" su -s /bin/sh "$user_name" \
-                    -c "systemctl --user is-active --quiet $service" >/dev/null 2>&1; then
-                    XDG_RUNTIME_DIR="$runtime_dir" su -s /bin/sh "$user_name" \
-                        -c "systemctl --user restart $service" >/dev/null 2>&1 || :
-                fi
+                -c "systemctl --user is-active --quiet $service" >/dev/null 2>&1; then
+                XDG_RUNTIME_DIR="$runtime_dir" su -s /bin/sh "$user_name" \
+                    -c "systemctl --user restart $service" >/dev/null 2>&1 || :
             fi
         done
     fi
