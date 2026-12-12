@@ -575,7 +575,7 @@ jobs:
             dist/*.zip
             dist/*-setup.exe
           generate_release_notes: true
-          append_body: |
+          body: |
             ## 下载
 
             GitHub 资产列表按文件名排序，下面按架构分组，便于按用途查找。所有产物由同一提交构建。
