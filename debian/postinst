@@ -81,7 +81,10 @@ case "$1" in
 
             # 首次安装：开启 linger（登出后用户管理器与服务持续驻守）、
             # 启用并立即启动 fftpd（安装后桌面入口即可连接后端）。
-            # 升级：只重启已启用且在运行的服务，未启用/未运行则不打扰用户。
+            # 升级：重启所有正在运行的服务，使其加载新二进制/新前端；
+            # 未运行的服务保持原状，不覆盖用户主动停止的选择。
+            # 注意 fftp-http 通常是桌面入口按需启动（active 但未 enabled），
+            # 也必须重启，否则升级后浏览器仍由旧进程提供旧版界面。
             for service in $SERVICES; do
                 if [ -z "$OLD_VERSION" ] && [ "$service" = "fftpd" ]; then
                     # linger 使登出后 fftpd 继续运行；记录 uid，卸载时随包回收
@@ -100,11 +103,9 @@ case "$1" in
                     fi
                     continue
                 fi
-                if user_systemctl "$uid" "$user_name" is-enabled "$service" 2> /dev/null | grep -q '^enabled'; then
-                    if user_systemctl "$uid" "$user_name" is-active --quiet "$service" 2> /dev/null; then
-                        if user_systemctl "$uid" "$user_name" restart "$service"; then
-                            echo "已为用户 ${user_name} 重启 ${service} 用户服务"
-                        fi
+                if user_systemctl "$uid" "$user_name" is-active --quiet "$service" 2> /dev/null; then
+                    if user_systemctl "$uid" "$user_name" restart "$service"; then
+                        echo "已为用户 ${user_name} 重启 ${service} 用户服务"
                     fi
                 fi
             done

@@ -25,9 +25,22 @@ const START_TIMEOUT_SECS: u64 = 12;
 const PROBE_TIMEOUT_MS: u64 = 600;
 
 /// 健康探测结果
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Health {
     setup_required: bool,
+    /// 运行中实例的版本；TLS 下无法读取（自签证书不校验证书内容）
+    version: Option<String>,
+}
+
+impl Health {
+    /// 运行中实例是否与当前可执行文件版本一致。
+    ///
+    /// 无法读取版本（TLS）时视为一致，避免误重启。
+    fn is_current(&self) -> bool {
+        self.version
+            .as_deref()
+            .is_none_or(|v| v == env!("CARGO_PKG_VERSION"))
+    }
 }
 
 /// 桌面入口
@@ -46,7 +59,19 @@ pub fn run() -> Result<()> {
     start_backend();
 
     if let Ok(health) = probe(&cfg) {
-        return open_target(&url, health);
+        if health.is_current() {
+            return open_target(&url, &health);
+        }
+        // 运行中的实例是旧版本（常见于升级后旧进程未退出）：
+        // 重启前端，让浏览器打开与当前程序一致的界面。
+        if restart_frontend() {
+            let Some(health) = wait_ready(&cfg) else {
+                return Err(start_timeout());
+            };
+            return open_target(&url, &health);
+        }
+        // 无法通过 systemd 重启（例如手工启动的实例）：保持现状打开。
+        return open_target(&url, &health);
     }
 
     let Some(_lock) = acquire_lock()? else {
@@ -55,7 +80,7 @@ pub fn run() -> Result<()> {
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(300));
             if let Ok(health) = probe(&cfg) {
-                return open_target(&url, health);
+                return open_target(&url, &health);
             }
         }
         let msg = "另一个 fftp-http 启动器正在启动，请稍后重试";
@@ -65,7 +90,7 @@ pub fn run() -> Result<()> {
 
     // 拿锁后二次探测，避免与刚完成启动的实例竞争
     if let Ok(health) = probe(&cfg) {
-        return open_target(&url, health);
+        return open_target(&url, &health);
     }
 
     if !start_frontend() {
@@ -73,20 +98,25 @@ pub fn run() -> Result<()> {
     }
 
     let Some(health) = wait_ready(&cfg) else {
-        let detail = diagnostics();
-        let msg = format!(
-            "fftp-http 启动超时（{} 秒）。\n\n{}",
-            START_TIMEOUT_SECS,
-            if detail.is_empty() {
-                "请检查配置与日志。"
-            } else {
-                &detail
-            }
-        );
-        show_error(&msg);
-        anyhow::bail!(msg);
+        return Err(start_timeout());
     };
-    open_target(&url, health)
+    open_target(&url, &health)
+}
+
+/// 启动超时错误（附带 systemd 状态与日志尾部）
+fn start_timeout() -> anyhow::Error {
+    let detail = diagnostics();
+    let msg = format!(
+        "fftp-http 启动超时（{} 秒）。\n\n{}",
+        START_TIMEOUT_SECS,
+        if detail.is_empty() {
+            "请检查配置与日志。"
+        } else {
+            &detail
+        }
+    );
+    show_error(&msg);
+    anyhow::anyhow!(msg)
 }
 
 /// 浏览器访问地址：通配绑定映射到回环地址，IPv6 加方括号
@@ -132,6 +162,7 @@ fn probe(cfg: &HttpConfig) -> std::result::Result<Health, String> {
     if cfg.tls.enabled {
         return Ok(Health {
             setup_required: cfg.admin_users.is_empty(),
+            version: None,
         });
     }
 
@@ -179,11 +210,15 @@ fn probe(cfg: &HttpConfig) -> std::result::Result<Health, String> {
             .get("setup_required")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        version: json
+            .get("version")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     })
 }
 
 /// 打开浏览器；未完成 setup 时打开引导页
-fn open_target(url: &str, health: Health) -> Result<()> {
+fn open_target(url: &str, health: &Health) -> Result<()> {
     let target = if health.setup_required {
         match setup::read_token() {
             Some(token) => format!("{url}/setup?token={token}"),
@@ -231,6 +266,23 @@ fn start_frontend() -> bool {
             .args(["start", "fftp-http"])
             .status()
             .is_ok_and(|s| s.success())
+    }
+}
+
+/// 重启前端以加载新版本：仅 systemd/SCM 托管的实例可安全重启。
+fn restart_frontend() -> bool {
+    #[cfg(unix)]
+    {
+        hidden_command("systemctl")
+            .args(["--user", "restart", "fftp-http"])
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(windows)]
+    {
+        // Windows 下服务重启需要先 stop 再 start，且 stop 是异步的；
+        // 不在此冒险处理，直接打开现有实例。
+        false
     }
 }
 
@@ -477,5 +529,41 @@ pub fn show_error(message: &str) {
                 MB_OK | MB_ICONERROR,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Health;
+
+    #[test]
+    fn health_version_matches_running_binary() {
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        assert!(
+            Health {
+                setup_required: false,
+                version: Some(current),
+            }
+            .is_current()
+        );
+        assert!(
+            !Health {
+                setup_required: false,
+                version: Some("0.0.0-old".to_string()),
+            }
+            .is_current()
+        );
+    }
+
+    #[test]
+    fn health_without_version_is_treated_as_current() {
+        // TLS 探测读不到版本，不应因此触发重启
+        assert!(
+            Health {
+                setup_required: false,
+                version: None,
+            }
+            .is_current()
+        );
     }
 }
