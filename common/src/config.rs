@@ -12,6 +12,7 @@
 //! 用对应的 `*_opt()` / `resolved_*()` 辅助方法取值。
 
 use anyhow::{Context, Result, bail};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -296,6 +297,190 @@ impl LoggingConfig {
     }
 }
 
+/// 共享守护进程配置（`config.toml`）：目前只包含日志参数。
+///
+/// FTP/SFTP 的配置、用户与安全策略分别存放在 `ftp.toml` / `sftp.toml`、
+/// `ftp-users.json` / `sftp-users.json`，互不影响；日志设施由同一 fftpd
+/// 进程共享，因此留在本文件。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SharedConfig {
+    pub logging: LoggingConfig,
+}
+
+/// FTP 独立配置文件（`ftp.toml`）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FtpConfigFile {
+    pub ftp: FtpConfig,
+    pub security: SecurityConfig,
+}
+
+/// SFTP 独立配置文件（`sftp.toml`）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SftpConfigFile {
+    pub sftp: SftpConfig,
+    pub security: SecurityConfig,
+}
+
+impl SharedConfig {
+    /// 加载共享配置；文件缺失时落盘默认值
+    ///
+    /// # Errors
+    /// 读取或解析失败时返回错误
+    pub fn load(path: &Path) -> Result<Self> {
+        load_toml(path)
+    }
+
+    /// 保存共享配置（原子写入）
+    ///
+    /// # Errors
+    /// 序列化或写入失败时返回错误
+    pub fn save(&self, path: &Path) -> Result<()> {
+        save_toml(self, path)
+    }
+}
+
+impl FtpConfigFile {
+    /// 加载 FTP 配置；文件缺失时落盘默认值
+    ///
+    /// # Errors
+    /// 读取或解析失败时返回错误
+    pub fn load(path: &Path) -> Result<Self> {
+        load_toml(path)
+    }
+
+    /// 保存 FTP 配置（原子写入）
+    ///
+    /// # Errors
+    /// 序列化或写入失败时返回错误
+    pub fn save(&self, path: &Path) -> Result<()> {
+        save_toml(self, path)
+    }
+
+    /// 校验 FTP 配置与安全策略
+    ///
+    /// # Errors
+    /// 任一字段非法时返回描述性错误
+    pub fn validate(&self) -> Result<()> {
+        self.to_runtime(LoggingConfig::default()).validate()
+    }
+
+    /// 从运行时配置提取 FTP 独立文件内容
+    #[must_use]
+    pub fn from_runtime(config: &Config) -> Self {
+        Self {
+            ftp: config.ftp.clone(),
+            security: config.security.clone(),
+        }
+    }
+
+    /// 转换为协议服务使用的运行时配置（未使用的 SFTP 部分保持禁用）
+    #[must_use]
+    pub fn to_runtime(&self, logging: LoggingConfig) -> Config {
+        Config {
+            ftp: self.ftp.clone(),
+            sftp: SftpConfig {
+                enabled: false,
+                ..SftpConfig::default()
+            },
+            security: self.security.clone(),
+            logging,
+        }
+    }
+}
+
+impl SftpConfigFile {
+    /// 加载 SFTP 配置；文件缺失时落盘默认值
+    ///
+    /// # Errors
+    /// 读取或解析失败时返回错误
+    pub fn load(path: &Path) -> Result<Self> {
+        load_toml(path)
+    }
+
+    /// 保存 SFTP 配置（原子写入）
+    ///
+    /// # Errors
+    /// 序列化或写入失败时返回错误
+    pub fn save(&self, path: &Path) -> Result<()> {
+        save_toml(self, path)
+    }
+
+    /// 校验 SFTP 配置与安全策略
+    ///
+    /// # Errors
+    /// 任一字段非法时返回描述性错误
+    pub fn validate(&self) -> Result<()> {
+        self.to_runtime(LoggingConfig::default()).validate()
+    }
+
+    /// 从运行时配置提取 SFTP 独立文件内容
+    #[must_use]
+    pub fn from_runtime(config: &Config) -> Self {
+        Self {
+            sftp: config.sftp.clone(),
+            security: config.security.clone(),
+        }
+    }
+
+    /// 转换为协议服务使用的运行时配置（未使用的 FTP 部分保持禁用）
+    #[must_use]
+    pub fn to_runtime(&self, logging: LoggingConfig) -> Config {
+        Config {
+            ftp: FtpConfig {
+                enabled: false,
+                ..FtpConfig::default()
+            },
+            sftp: self.sftp.clone(),
+            security: self.security.clone(),
+            logging,
+        }
+    }
+}
+
+/// 通用 TOML 加载：文件缺失时写入默认值并返回默认值
+fn load_toml<T>(path: &Path) -> Result<T>
+where
+    T: DeserializeOwned + Default + Serialize,
+{
+    if !path.exists() {
+        let value = T::default();
+        if let Err(e) = save_toml(&value, path) {
+            eprintln!(
+                "Warning: Failed to save default config {}: {e}",
+                path.display()
+            );
+        }
+        return Ok(value);
+    }
+
+    let content = fs::read_to_string(path)
+        .with_context(|| format!("Failed to read config file: {}", path.display()))?;
+    toml::from_str(&content)
+        .with_context(|| format!("Failed to parse config file: {}", path.display()))
+}
+
+/// 通用 TOML 原子保存：先写临时文件再重命名
+fn save_toml<T: Serialize>(value: &T, path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).context("Failed to create config directory")?;
+    }
+
+    let content = toml::to_string_pretty(value).context("Failed to serialize config")?;
+
+    let temp_path = path.with_extension("tmp");
+    fs::write(&temp_path, content).context("Failed to write temp config file")?;
+
+    if let Err(e) = fs::rename(&temp_path, path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(e).context("Failed to rename temp config file");
+    }
+
+    Ok(())
+}
+
 /// 把配置里的监听地址 + 端口拼成合法的 `host:port` 字符串。
 ///
 /// IPv6 字面量必须加方括号（`[::1]:2121`），否则 `ToSocketAddrs` 解析失败。
@@ -327,19 +512,7 @@ impl Config {
     /// # Errors
     /// 配置文件存在但读取失败，或内容不是合法的 TOML 配置时返回错误
     pub fn load(path: &Path) -> Result<Self> {
-        if !path.exists() {
-            let config = Self::default();
-            if let Err(e) = config.save(path) {
-                eprintln!("Warning: Failed to save default config: {e}");
-            }
-            return Ok(config);
-        }
-
-        let content = fs::read_to_string(path).context("Failed to read config file")?;
-
-        let config: Config = toml::from_str(&content).context("Failed to parse config file")?;
-
-        Ok(config)
+        load_toml(path)
     }
 
     /// 将配置序列化为 TOML 并写入 `path`（先写临时文件再原子重命名）
@@ -347,21 +520,7 @@ impl Config {
     /// # Errors
     /// 父目录创建、序列化、临时文件写入或重命名失败时返回错误
     pub fn save(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).context("Failed to create config directory")?;
-        }
-
-        let content = toml::to_string_pretty(self).context("Failed to serialize config")?;
-
-        let temp_path = path.with_extension("tmp");
-        fs::write(&temp_path, content).context("Failed to write temp config file")?;
-
-        if let Err(e) = fs::rename(&temp_path, path) {
-            let _ = fs::remove_file(&temp_path);
-            return Err(e).context("Failed to rename temp config file");
-        }
-
-        Ok(())
+        save_toml(self, path)
     }
 
     #[must_use]
@@ -370,8 +529,13 @@ impl Config {
     }
 
     #[must_use]
-    pub fn get_users_path() -> PathBuf {
-        paths::users_path()
+    pub fn get_ftp_users_path() -> PathBuf {
+        paths::ftp_users_path()
+    }
+
+    #[must_use]
+    pub fn get_sftp_users_path() -> PathBuf {
+        paths::sftp_users_path()
     }
 
     /// 校验配置自身的一致性
@@ -866,20 +1030,44 @@ mod tests {
     /// 打包示例配置必须可解析，且与内置默认值完全一致（防止文档漂移）
     #[test]
     fn packaged_example_matches_builtin_defaults() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let common_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("packaging")
-            .join("common")
-            .join("config.toml");
-        let content = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("读取 {} 失败: {e}", path.display()));
-        let example: Config = toml::from_str(&content).expect("示例配置必须可解析");
+            .join("common");
 
+        let shared_path = common_dir.join("config.toml");
+        let shared_content = std::fs::read_to_string(&shared_path)
+            .unwrap_or_else(|e| panic!("读取 {} 失败: {e}", shared_path.display()));
+        let shared: SharedConfig = toml::from_str(&shared_content).expect("共享示例配置必须可解析");
         assert_eq!(
-            serde_json::to_value(&example).unwrap(),
-            serde_json::to_value(Config::default()).unwrap(),
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::to_value(SharedConfig::default()).unwrap(),
             "packaging/common/config.toml 与内置默认值不一致"
         );
+
+        let ftp_path = common_dir.join("ftp.toml");
+        let ftp_content = std::fs::read_to_string(&ftp_path)
+            .unwrap_or_else(|e| panic!("读取 {} 失败: {e}", ftp_path.display()));
+        let ftp: FtpConfigFile = toml::from_str(&ftp_content).expect("FTP 示例配置必须可解析");
+        let expected_ftp_file = FtpConfigFile::from_runtime(&Config::default());
+        assert_eq!(
+            serde_json::to_value(&ftp).unwrap(),
+            serde_json::to_value(&expected_ftp_file).unwrap(),
+            "packaging/common/ftp.toml 与内置默认值不一致"
+        );
+        ftp.validate().expect("FTP 示例配置必须通过校验");
+
+        let sftp_path = common_dir.join("sftp.toml");
+        let sftp_content = std::fs::read_to_string(&sftp_path)
+            .unwrap_or_else(|e| panic!("读取 {} 失败: {e}", sftp_path.display()));
+        let sftp: SftpConfigFile = toml::from_str(&sftp_content).expect("SFTP 示例配置必须可解析");
+        let expected_sftp_file = SftpConfigFile::from_runtime(&Config::default());
+        assert_eq!(
+            serde_json::to_value(&sftp).unwrap(),
+            serde_json::to_value(&expected_sftp_file).unwrap(),
+            "packaging/common/sftp.toml 与内置默认值不一致"
+        );
+        sftp.validate().expect("SFTP 示例配置必须通过校验");
     }
 
     #[test]

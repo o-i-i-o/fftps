@@ -147,13 +147,19 @@ pub enum Command {
     },
     /// 停止守护进程自身
     Shutdown,
-    // ---- 配置与用户 ----
-    GetConfig,
+    // ---- 配置与用户（FTP/SFTP 各自独立，日志为共享配置） ----
+    GetConfig {
+        which: ConfigTarget,
+    },
     SaveConfig {
+        which: ConfigTarget,
         content: String,
     },
-    GetUsers,
+    GetUsers {
+        which: ServiceTarget,
+    },
     SaveUsers {
+        which: ServiceTarget,
         content: String,
     },
     GetInitialState,
@@ -235,6 +241,15 @@ pub enum ServiceTarget {
     Sftp,
 }
 
+/// 配置读写目标：FTP/SFTP 各自的独立文件，或共享日志配置
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigTarget {
+    Ftp,
+    Sftp,
+    Logging,
+}
+
 /// 错误类别（序列化为 `snake_case` 字符串）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -266,6 +281,7 @@ mod tests {
         let msg = Message::Request(Request {
             id: 7,
             cmd: Command::SaveConfig {
+                which: ConfigTarget::Ftp,
                 content: "[ftp]".into(),
             },
         });

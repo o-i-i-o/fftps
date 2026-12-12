@@ -53,7 +53,7 @@ foreach ($bin in 'fftpd.exe', 'fftp-http.exe', 'fftp-http-launcher.exe') {
 
 # ---------- 配置模板（仅首次安装时预置） ----------
 New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'logs') | Out-Null
-foreach ($cfg in 'config.toml', 'fftp-http.toml') {
+foreach ($cfg in 'config.toml', 'ftp.toml', 'sftp.toml', 'fftp-http.toml') {
     $dst = Join-Path $DataDir $cfg
     if (-not (Test-Path $dst)) {
         Copy-Item (Join-Path $SrcDir $cfg) $dst

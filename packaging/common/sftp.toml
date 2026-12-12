@@ -1,0 +1,43 @@
+# SFTP 独立配置（sftp.toml）
+#
+# 与 ftp.toml 及其用户库、安全策略、配额/封禁状态完全独立。
+# 实际位置与 config.toml 同目录（env 覆盖：FFTPD_CONFIG_DIR）。
+# 缺失字段按默认值补齐；空串表示未设置（使用默认值）。
+
+[sftp]
+enabled = true
+bind_ip = "0.0.0.0"
+port = 2222
+# 空 = ~/.local/state/fftpd/ssh/ssh_host_ed25519_key（首次自动生成）
+host_key_path = ""
+max_auth_attempts = 3
+# 至少开启一种认证方式
+password_auth = true
+public_key_auth = true
+# 连接建立后必须完成认证的时间（秒）
+login_grace_time = 60
+# 认证完成后的会话空闲超时（秒）
+idle_timeout = 3600
+# keepalive 间隔（秒），0 = 关闭
+keepalive_interval = 30
+keepalive_max = 3
+# 单用户最大并发会话数，0 = 不限制
+max_sessions_per_user = 5
+# 单连接限速（KB/s），0 = 不限速
+max_speed_kbps = 0
+# SFTP 独立的符号链接与 IP 名单策略
+allow_symlinks = false
+allowed_ips = ["0.0.0.0/0"]
+denied_ips = []
+
+# 仅作用于 SFTP 的连接限制与暴力破解防护（独立于 FTP）
+[security]
+max_connections = 100
+max_connections_per_ip = 10
+fail2ban_enabled = false
+fail2ban_threshold = 5
+fail2ban_ban_time = 3600
+# 失败计数窗口（秒）
+fail2ban_find_time = 600
+# 与 sftp.max_auth_attempts 取较小值，作为 SFTP 单次连接认证尝试上限
+max_login_attempts = 5

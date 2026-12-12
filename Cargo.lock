@@ -921,6 +921,7 @@ dependencies = [
  "fftp-ipc",
  "fftp-sftp",
  "nix 0.31.3",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

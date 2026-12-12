@@ -55,6 +55,8 @@ install -m 0644 %{_fftp_project_dir}/packaging/common/fftps.svg %{buildroot}/usr
 
 install -d %{buildroot}/usr/share/fftpd
 install -m 0644 %{_fftp_project_dir}/packaging/common/config.toml %{buildroot}/usr/share/fftpd/config.toml
+install -m 0644 %{_fftp_project_dir}/packaging/common/ftp.toml %{buildroot}/usr/share/fftpd/ftp.toml
+install -m 0644 %{_fftp_project_dir}/packaging/common/sftp.toml %{buildroot}/usr/share/fftpd/sftp.toml
 install -m 0644 %{_fftp_project_dir}/packaging/common/fftp-http.toml \
     %{buildroot}/usr/share/fftpd/fftp-http.toml
 
@@ -145,4 +147,6 @@ exit 0
 /usr/share/icons/hicolor/scalable/apps/fftps.svg
 /usr/share/pixmaps/fftps.svg
 /usr/share/fftpd/config.toml
+/usr/share/fftpd/ftp.toml
+/usr/share/fftpd/sftp.toml
 /usr/share/fftpd/fftp-http.toml

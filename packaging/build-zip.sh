@@ -8,7 +8,7 @@
 # zip 内容（扁平结构，解压后双击 install.bat 即装）：
 #   fftpd.exe / fftp-http.exe / fftp-http-launcher.exe
 #   install.bat / uninstall.bat
-#   config.toml / fftp-http.toml（配置模板，安装时仅首次预置）
+#   config.toml / ftp.toml / sftp.toml / fftp-http.toml（配置模板，安装时仅首次预置）
 #
 # 打包物料统一位于 packaging/：
 #   packaging/windows/   安装/卸载脚本
@@ -106,7 +106,7 @@ trap 'rm -rf "$STAGE"' EXIT
 
 cp "${BIN_DIR}/fftpd.exe" "${BIN_DIR}/fftp-http.exe" "${BIN_DIR}/fftp-http-launcher.exe" "$STAGE/"
 cp "${PACKAGING_DIR}/windows/install.bat" "${PACKAGING_DIR}/windows/uninstall.bat" "$STAGE/"
-cp "${PACKAGING_DIR}/common/config.toml" "${PACKAGING_DIR}/common/fftp-http.toml" "$STAGE/"
+cp "${PACKAGING_DIR}/common/config.toml" "${PACKAGING_DIR}/common/ftp.toml" "${PACKAGING_DIR}/common/sftp.toml" "${PACKAGING_DIR}/common/fftp-http.toml" "$STAGE/"
 
 # 版本号写入 install.bat（ARP 注册展示用）；注释前的空格数不做强约束
 sed -i "s/^\\\$Version = '.*'/\$Version = '${VERSION}'/" \

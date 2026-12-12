@@ -489,7 +489,7 @@ impl Authenticator for FtpAuthenticator {
             return Ok(self.accept("anonymous", &client_ip).await);
         }
 
-        // 5b. 名义用户：口令校验（登录前 reload users.json，支持外部热更新）
+        // 5b. 名义用户：口令校验（登录前 reload ftp-users.json，支持外部热更新）
         let Some(password) = creds.password.as_deref() else {
             return Err(self.reject(username, &client_ip, "缺少口令", true).await);
         };
@@ -502,7 +502,7 @@ impl Authenticator for FtpAuthenticator {
         let dummy_hash = self.dummy_hash.clone();
         let known = tokio::task::spawn_blocking(move || {
             let mut users = users.lock_recover();
-            if let Err(e) = users.reload(&fftp_common::paths::users_path()) {
+            if let Err(e) = users.reload(&fftp_common::paths::ftp_users_path()) {
                 tracing::warn!("重新加载用户库失败: {e}");
             }
             if users.get_user(&username_owned).is_some() {
@@ -513,8 +513,8 @@ impl Authenticator for FtpAuthenticator {
                         false
                     });
                 // authenticate 只改内存副本：在阻塞线程内原子写回 last_login/重哈希结果
-                if ok && let Err(e) = users.save(&fftp_common::paths::users_path()) {
-                    tracing::warn!("写回 users.json 失败（last_login 未持久化）: {e}");
+                if ok && let Err(e) = users.save(&fftp_common::paths::ftp_users_path()) {
+                    tracing::warn!("写回 ftp-users.json 失败（last_login 未持久化）: {e}");
                 }
                 ok
             } else {
@@ -606,7 +606,7 @@ impl UserDetailProvider for FtpUserDetailProvider {
 
         let user = {
             let mut users = self.users.lock_recover();
-            if let Err(e) = users.reload(&fftp_common::paths::users_path()) {
+            if let Err(e) = users.reload(&fftp_common::paths::ftp_users_path()) {
                 tracing::warn!("重新加载用户库失败: {e}");
             }
             users.get_user(username).cloned()

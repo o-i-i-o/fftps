@@ -98,7 +98,7 @@ for bin in fftpd.exe fftp-http.exe fftp-http-launcher.exe; do
     fi
 done
 
-for mat in config.toml fftp-http.toml; do
+for mat in config.toml ftp.toml sftp.toml fftp-http.toml; do
     if [ ! -f "${PACKAGING_DIR}/common/${mat}" ]; then
         log_error "缺少配置模板: packaging/common/${mat}"
         exit 1
@@ -183,7 +183,7 @@ STAGE=$(mktemp -d "${TMPDIR:-/tmp}/fftps-inno.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
 
 cp "${BIN_DIR}/fftpd.exe" "${BIN_DIR}/fftp-http.exe" "${BIN_DIR}/fftp-http-launcher.exe" "$STAGE/"
-cp "${PACKAGING_DIR}/common/config.toml" "${PACKAGING_DIR}/common/fftp-http.toml" "$STAGE/"
+cp "${PACKAGING_DIR}/common/config.toml" "${PACKAGING_DIR}/common/ftp.toml" "${PACKAGING_DIR}/common/sftp.toml" "${PACKAGING_DIR}/common/fftp-http.toml" "$STAGE/"
 cp "${PROJECT_DIR}/LICENSE" "$STAGE/LICENSE.txt"
 mkdir -p "$STAGE/languages"
 cp "${LANG_FILE}" "$STAGE/languages/"

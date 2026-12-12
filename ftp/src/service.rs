@@ -192,17 +192,18 @@ impl FtpService {
     /// 创建 FTP 服务（不启动监听）
     ///
     /// - `config`：统一配置（热重载后重新 `start()` 生效）；
-    /// - `users`：用户库（认证时按 `users.json` 热加载）；
+    /// - `users`：FTP 独立用户库（认证时按 `ftp-users.json` 热加载）；
     /// - `logging`：审计/文件操作日志写入口。
     ///
-    /// 配额、fail2ban 的持久化数据存于 [`fftp_common::paths::state_dir`]。
+    /// 配额、fail2ban 的持久化数据存于 [`fftp_common::paths::ftp_state_dir`]，
+    /// 与 SFTP 隔离。
     #[must_use]
     pub fn new(
         config: Arc<StdRwLock<Config>>,
         users: Arc<StdMutex<UserManager>>,
         logging: Arc<Logging>,
     ) -> Self {
-        let data_dir = fftp_common::paths::state_dir();
+        let data_dir = fftp_common::paths::ftp_state_dir();
         let security = config.read_recover().security.clone();
         FtpService {
             quota: Arc::new(QuotaManager::new(&data_dir)),
@@ -218,21 +219,21 @@ impl FtpService {
         }
     }
 
-    /// 注入配额管理器（与 SFTP 共享同一份用量统计）
+    /// 注入配额管理器（由 fftpd 按 FTP 独立状态目录创建）
     #[must_use]
     pub fn with_quota(mut self, quota: Arc<QuotaManager>) -> Self {
         self.quota = quota;
         self
     }
 
-    /// 注入 `Fail2Ban` 管理器（与 SFTP 共享封禁状态）
+    /// 注入 `Fail2Ban` 管理器（FTP 专属封禁状态）
     #[must_use]
     pub fn with_fail2ban(mut self, fail2ban: Arc<Fail2BanManager>) -> Self {
         self.fail2ban = fail2ban;
         self
     }
 
-    /// 注入连接数治理器（与 SFTP 共享全局连接上限）
+    /// 注入连接数治理器（FTP 专属全局/单 IP 连接上限）
     #[must_use]
     pub fn with_connection_limiter(mut self, connections: Arc<ConnectionLimiter>) -> Self {
         self.connections = connections;
@@ -671,7 +672,7 @@ mod tests {
                 false,
             )
             .unwrap();
-        users.save(&fftp_common::paths::users_path()).unwrap();
+        users.save(&fftp_common::paths::ftp_users_path()).unwrap();
 
         let mut cfg = Config::default();
         cfg.ftp.allowed_ips = vec!["0.0.0.0/0".to_string()];
@@ -817,7 +818,7 @@ mod tests {
                 false,
             )
             .unwrap();
-        users.save(&fftp_common::paths::users_path()).unwrap();
+        users.save(&fftp_common::paths::ftp_users_path()).unwrap();
 
         let provider = FtpUserDetailProvider::new(
             Arc::new(StdMutex::new(users)),

@@ -82,7 +82,8 @@
       "nav.ftpConfig": "FTP (incl. FTPS)",
       "nav.sftpConfig": "SFTP",
       "nav.httpConfig": "fftp-http",
-      "nav.fftpdUsers": "fftpd",
+      "nav.ftpUsers": "FTP",
+      "nav.sftpUsers": "SFTP",
       "nav.httpUsers": "fftp-http",
       "nav.fftpdLog": "fftpd",
       "nav.httpLog": "fftp-http",
@@ -101,8 +102,10 @@
       "page.configSftp.desc": "SSH-based secure file transfer settings",
       "page.configHttp.title": "fftp-http Configuration",
       "page.configHttp.desc": "Behavior settings for the Web management service",
-      "page.usersFftpd.title": "fftpd Users",
-      "page.usersFftpd.desc": "FTP / SFTP account database and home directories",
+      "page.usersFtp.title": "FTP Users",
+      "page.usersFtp.desc": "FTP account database and home directories (ftp-users.json)",
+      "page.usersSftp.title": "SFTP Users",
+      "page.usersSftp.desc": "SFTP account database and home directories (sftp-users.json)",
       "page.usersHttp.title": "fftp-http Users",
       "page.usersHttp.desc": "Web administrator accounts for the management UI",
       "page.logFftpd.title": "fftpd System Logs",
@@ -117,8 +120,13 @@
       "fileService.statusTitle": "FTP/SFTP Service Status",
       "fileService.statusHint": "Provided by the fftpd daemon. Starting or stopping here only affects the FTP/SFTP protocol listeners, not the fftpd process itself.",
       "fileService.version": "Version",
-      "fileService.configPath": "Config file",
+      "fileService.configPath": "Shared config",
+      "fileService.sharedConfigPath": "Shared config",
+      "fileService.ftpConfigPath": "FTP config",
+      "fileService.sftpConfigPath": "SFTP config",
       "fileService.usersPath": "User database",
+      "fileService.ftpUsersPath": "FTP user database",
+      "fileService.sftpUsersPath": "SFTP user database",
       "fileService.endpoint": "IPC endpoint",
       "fileService.opsTitle": "Service Operations",
       "fileService.opsHint": "Only starts or stops the FTP/SFTP protocol listeners inside fftpd; the fftpd daemon itself is not affected.",
@@ -160,7 +168,8 @@
       "config.ftpsTitle": "FTPS (Explicit TLS)",
       "config.sftpTitle": "SFTP Service",
       "config.securityTitle": "Security",
-      "config.securityHint": "Global connection limits and brute-force protection",
+      "config.securityHint": "Connection limits and brute-force protection for FTP only (stored in ftp.toml).",
+      "config.securitySftpHint": "Connection limits and brute-force protection for SFTP only (stored in sftp.toml).",
       "config.saveHint": "fftpd validates and applies the configuration after saving; running FTP/SFTP services restart with the new settings.",
       "config.save": "Save Configuration",
       "config.reload": "Reload",
@@ -256,6 +265,20 @@
       "configSftp.denied": "IP denylist",
       "configSftp.deniedHint": "CIDR list, comma separated; takes precedence over the allowlist.",
       "configSftp.authRequired": "SFTP must enable at least one authentication method",
+      "configSftp.secMaxConn": "Global max connections",
+      "configSftp.secMaxConnHint": "Maximum concurrent SFTP connections (independent from FTP).",
+      "configSftp.secMaxConnIp": "Max connections per IP",
+      "configSftp.secMaxConnIpHint": "Maximum concurrent SFTP connections from one client IP.",
+      "configSftp.secF2b": "Enable fail2ban blocking",
+      "configSftp.secF2bHint": "Temporarily block IPs after repeated SFTP login failures (independent from FTP).",
+      "configSftp.secF2bThreshold": "Failures before ban",
+      "configSftp.secF2bThresholdHint": "Number of failed SFTP attempts that triggers a ban.",
+      "configSftp.secF2bTime": "Ban duration (seconds)",
+      "configSftp.secF2bTimeHint": "How long a blocked IP stays blocked.",
+      "configSftp.secF2bFind": "Failure counting window (seconds)",
+      "configSftp.secF2bFindHint": "Time window used to count SFTP failures.",
+      "configSftp.secMaxLogin": "Max login attempts",
+      "configSftp.secMaxLoginHint": "Login-attempt ceiling from the independent SFTP security policy; the effective limit is the smaller of this value and sftp.max_auth_attempts.",
 
       "configHttp.idleTitle": "Idle Auto-shutdown",
       "configHttp.idleHint": "Idle auto-shutdown only stops the current fftps Web management service. It does not stop fftpd or affect ongoing transfers.",
@@ -531,7 +554,8 @@
       "nav.ftpConfig": "FTP（含 FTPS）",
       "nav.sftpConfig": "SFTP",
       "nav.httpConfig": "fftp-http",
-      "nav.fftpdUsers": "fftpd",
+      "nav.ftpUsers": "FTP",
+      "nav.sftpUsers": "SFTP",
       "nav.httpUsers": "fftp-http",
       "nav.fftpdLog": "fftpd",
       "nav.httpLog": "fftp-http",
@@ -550,8 +574,10 @@
       "page.configSftp.desc": "基于 SSH 的安全文件传输设置",
       "page.configHttp.title": "fftp-http 配置",
       "page.configHttp.desc": "Web 管理服务自身的行为配置",
-      "page.usersFftpd.title": "fftpd 用户",
-      "page.usersFftpd.desc": "FTP / SFTP 账户库与主目录",
+      "page.usersFtp.title": "FTP 用户",
+      "page.usersFtp.desc": "FTP 账户库与主目录（ftp-users.json）",
+      "page.usersSftp.title": "SFTP 用户",
+      "page.usersSftp.desc": "SFTP 账户库与主目录（sftp-users.json）",
       "page.usersHttp.title": "fftp-http 用户",
       "page.usersHttp.desc": "管理界面的 Web 管理员账户",
       "page.logFftpd.title": "fftpd 系统日志",
@@ -566,8 +592,13 @@
       "fileService.statusTitle": "FTP/SFTP 服务状态",
       "fileService.statusHint": "由 fftpd 守护进程提供；这里的启停只影响 FTP/SFTP 协议监听，不会启动或停止 fftpd 进程本身。",
       "fileService.version": "版本",
-      "fileService.configPath": "配置文件",
+      "fileService.configPath": "共享配置",
+      "fileService.sharedConfigPath": "共享配置",
+      "fileService.ftpConfigPath": "FTP 配置",
+      "fileService.sftpConfigPath": "SFTP 配置",
       "fileService.usersPath": "用户库",
+      "fileService.ftpUsersPath": "FTP 用户库",
+      "fileService.sftpUsersPath": "SFTP 用户库",
       "fileService.endpoint": "IPC 端点",
       "fileService.opsTitle": "服务操作",
       "fileService.opsHint": "仅启停 fftpd 内部的 FTP/SFTP 协议监听，不影响 fftpd 守护进程本身。",
@@ -609,7 +640,8 @@
       "config.ftpsTitle": "FTPS（显式 TLS）",
       "config.sftpTitle": "SFTP 服务",
       "config.securityTitle": "安全",
-      "config.securityHint": "全局连接限制与暴力破解防护",
+      "config.securityHint": "仅作用于 FTP 的连接限制与暴力破解防护（保存在 ftp.toml）。",
+      "config.securitySftpHint": "仅作用于 SFTP 的连接限制与暴力破解防护（保存在 sftp.toml）。",
       "config.saveHint": "保存后由 fftpd 校验并应用；在跑的 FTP/SFTP 服务会按新配置自动重启。",
       "config.save": "保存配置",
       "config.reload": "重新加载",
@@ -705,6 +737,20 @@
       "configSftp.denied": "IP 黑名单",
       "configSftp.deniedHint": "CIDR，逗号分隔；优先于白名单。",
       "configSftp.authRequired": "SFTP 至少启用一种认证方式",
+      "configSftp.secMaxConn": "全局最大并发连接",
+      "configSftp.secMaxConnHint": "SFTP 最大并发连接数（与 FTP 相互独立）。",
+      "configSftp.secMaxConnIp": "单 IP 最大并发连接",
+      "configSftp.secMaxConnIpHint": "单个客户端 IP 的最大 SFTP 并发连接数。",
+      "configSftp.secF2b": "启用 fail2ban 封禁",
+      "configSftp.secF2bHint": "SFTP 登录失败达到阈值后临时封禁 IP（与 FTP 相互独立）。",
+      "configSftp.secF2bThreshold": "触发封禁失败次数",
+      "configSftp.secF2bThresholdHint": "触发封禁所需的 SFTP 失败次数。",
+      "configSftp.secF2bTime": "封禁时长（秒）",
+      "configSftp.secF2bTimeHint": "被封禁 IP 的保持时长。",
+      "configSftp.secF2bFind": "失败计数窗口（秒）",
+      "configSftp.secF2bFindHint": "统计 SFTP 失败次数的时间窗口。",
+      "configSftp.secMaxLogin": "最大登录尝试次数",
+      "configSftp.secMaxLoginHint": "SFTP 独立安全策略中的登录尝试上限；实际生效值与 sftp.max_auth_attempts 取较小者。",
 
       "configHttp.idleTitle": "空闲自动关闭",
       "configHttp.idleHint": "无操作自动关闭只关闭当前 fftps Web 管理服务，不会关闭 fftpd，也不影响正在进行的传输。",
@@ -914,6 +960,29 @@
       "setup.networkError": "网络错误：{error}"
     }
   };
+
+  // FTP/SFTP 用户页共用同一套通用文案，仅“高级编辑”的数据库文件名不同
+  for (const [lang, dict] of Object.entries(messages)) {
+    for (const key of Object.keys(dict)) {
+      if (!key.startsWith("usersFftpd.")) continue;
+      const suffix = key.slice("usersFftpd.".length);
+      dict["usersFtp." + suffix] ??= dict[key];
+      dict["usersSftp." + suffix] ??= dict[key];
+    }
+    const zh = lang === "zh_cn";
+    dict["usersFtp.advanced"] = zh
+      ? "高级：编辑 ftp-users.json 原文"
+      : "Advanced: edit raw ftp-users.json";
+    dict["usersSftp.advanced"] = zh
+      ? "高级：编辑 sftp-users.json 原文"
+      : "Advanced: edit raw sftp-users.json";
+    dict["usersFtp.hint"] = zh
+      ? "本页仅管理 FTP 账户（ftp-users.json），与 SFTP 用户及安全策略相互独立。增删改即时写入并由 fftpd 热重载；口令仅在创建或重置时输入，保存后不可查看。主目录默认建议桌面（<code>~/Desktop</code>），也可填写任意有权限的绝对路径。"
+      : "This page manages FTP accounts only (ftp-users.json), independently of SFTP users and policy. Changes are saved immediately and hot-reloaded. Passwords are only entered when creating or resetting an account. The home defaults to the desktop (<code>~/Desktop</code>); any writable absolute path is accepted.";
+    dict["usersSftp.hint"] = zh
+      ? "本页仅管理 SFTP 账户（sftp-users.json），与 FTP 用户及安全策略相互独立。增删改即时写入并由 fftpd 热重载；口令仅在创建或重置时输入，保存后不可查看。公钥认证读取该用户的 authorized_keys；主目录可填写任意有权限的绝对路径。"
+      : "This page manages SFTP accounts only (sftp-users.json), independently of FTP users and policy. Changes are saved immediately and hot-reloaded. Passwords are only entered when creating or resetting an account. Public-key authentication reads the user's authorized_keys; any writable absolute home path is accepted.";
+  }
 
   let locale = FALLBACK;
 

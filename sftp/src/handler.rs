@@ -327,7 +327,7 @@ impl russh::server::Handler for SftpHandler {
             return Ok(reject);
         }
 
-        // 口令校验（Argon2id）与 users.json 写回均为同步/CPU 密集操作：
+        // 口令校验（Argon2id）与 sftp-users.json 写回均为同步/CPU 密集操作：
         // 整体移入阻塞线程，避免占满 tokio worker（未认证 DoS）。
         let users = Arc::clone(&self.user_manager);
         let username = user.to_string();
@@ -336,16 +336,16 @@ impl russh::server::Handler for SftpHandler {
             let mut users = users.lock_recover();
 
             if users.get_user(&username).is_none()
-                && let Err(e) = users.reload(&fftp_common::paths::users_path())
+                && let Err(e) = users.reload(&fftp_common::paths::sftp_users_path())
             {
                 tracing::warn!("Failed to reload users during SFTP authentication: {e}");
             }
 
             let result = users.authenticate(&username, &password);
             if matches!(result, Ok(true))
-                && let Err(e) = users.save(&fftp_common::paths::users_path())
+                && let Err(e) = users.save(&fftp_common::paths::sftp_users_path())
             {
-                tracing::warn!("写回 users.json 失败（last_login 未持久化）: {e}");
+                tracing::warn!("写回 sftp-users.json 失败（last_login 未持久化）: {e}");
             }
             let home = users.get_user(&username).map(|u| u.home_dir.clone());
             (result, home)

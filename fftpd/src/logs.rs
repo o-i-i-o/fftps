@@ -148,7 +148,8 @@ pub fn save_log_config(
     }
     validate_log_dir(&log_dir)?;
 
-    let mut config = state.current_config();
+    let mut config = fftp_common::config::SharedConfig::load(&fftp_common::paths::config_path())
+        .map_err(|e| HandlerError::internal(format!("读取配置失败: {e:#}")))?;
     config.logging = LoggingConfig {
         log_dir,
         log_level,
@@ -158,15 +159,9 @@ pub fn save_log_config(
         enable_gui_logging,
     };
 
-    // 落盘前跑完整校验，避免把非法目录/匿名配置等写进配置文件
-    config
-        .validate()
-        .map_err(|e| HandlerError::validation(format!("配置校验失败: {e:#}")))?;
-
     config
         .save(&fftp_common::paths::config_path())
         .map_err(|e| HandlerError::internal(format!("配置落盘失败: {e:#}")))?;
-    state.store_config(config.clone());
     apply_logging_config(&state.logging, &config.logging)?;
 
     Ok(json!({

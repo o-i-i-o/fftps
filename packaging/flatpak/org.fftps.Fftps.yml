@@ -48,6 +48,8 @@ modules:
       - install -Dm644 packaging/common/fftps.svg /app/share/icons/hicolor/scalable/apps/org.fftps.Fftps.svg
       - install -Dm644 packaging/common/fftps.svg /app/share/pixmaps/fftps.svg
       - install -Dm644 packaging/common/config.toml /app/share/fftpd/config.toml
+      - install -Dm644 packaging/common/ftp.toml /app/share/fftpd/ftp.toml
+      - install -Dm644 packaging/common/sftp.toml /app/share/fftpd/sftp.toml
       - install -Dm644 packaging/common/fftp-http.toml /app/share/fftpd/fftp-http.toml
     build-options:
       # rust SDK 扩展提供 cargo/rustc

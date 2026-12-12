@@ -80,6 +80,8 @@ override_dh_auto_install:
 	install -Dm644 packaging/common/fftps.svg debian/fftps/usr/share/icons/hicolor/scalable/apps/fftps.svg
 	install -Dm644 packaging/common/fftps.svg debian/fftps/usr/share/pixmaps/fftps.svg
 	install -Dm644 packaging/common/config.toml debian/fftps/usr/share/fftpd/config.toml
+	install -Dm644 packaging/common/ftp.toml debian/fftps/usr/share/fftpd/ftp.toml
+	install -Dm644 packaging/common/sftp.toml debian/fftps/usr/share/fftpd/sftp.toml
 	install -Dm644 packaging/common/fftp-http.toml debian/fftps/usr/share/fftpd/fftp-http.toml
 
 # cargo release profile 已 strip；预编译产物与交叉架构跳过宿主 strip

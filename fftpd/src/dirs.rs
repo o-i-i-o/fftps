@@ -22,24 +22,27 @@ pub fn ensure_user_directories(state: &AppState) -> Result<Value, HandlerError> 
     let mut candidates: Vec<PathBuf> = vec![
         fftp_common::paths::config_dir(),
         fftp_common::paths::state_dir(),
+        fftp_common::paths::ftp_state_dir(),
+        fftp_common::paths::sftp_state_dir(),
         fftp_common::paths::default_log_dir(),
         fftp_common::paths::keys_dir(),
     ];
 
-    let users = state.users.lock_recover();
-    for user in users.get_users().values() {
-        if user.home_dir.trim().is_empty() {
-            continue;
+    for users in [&state.ftp_users, &state.sftp_users] {
+        let users = users.lock_recover();
+        for user in users.get_users().values() {
+            if user.home_dir.trim().is_empty() {
+                continue;
+            }
+            let home = validate_directory_path(&user.home_dir).map_err(|e| {
+                HandlerError::validation(format!(
+                    "用户 {} 的主目录无效: {}",
+                    user.username, e.message
+                ))
+            })?;
+            candidates.push(home);
         }
-        let home = validate_directory_path(&user.home_dir).map_err(|e| {
-            HandlerError::validation(format!(
-                "用户 {} 的主目录无效: {}",
-                user.username, e.message
-            ))
-        })?;
-        candidates.push(home);
     }
-    drop(users);
 
     let mut created = Vec::new();
     for dir in &candidates {

@@ -117,7 +117,8 @@ fn xdg_dir(env_var: &str, fallback: &str) -> PathBuf {
         .map_or_else(|| home_dir().join(fallback), PathBuf::from)
 }
 
-/// 配置目录（users.json、用户公钥目录；config.toml 见 [`config_path`]）
+/// 配置目录（`ftp-users.json`/`sftp-users.json`、用户公钥目录；
+/// `config.toml`/`ftp.toml`/`sftp.toml` 见 [`config_path`] 及其派生路径）
 #[cfg(unix)]
 #[must_use]
 pub fn config_dir() -> PathBuf {
@@ -267,7 +268,8 @@ pub fn home_dir() -> PathBuf {
         .map_or_else(|| PathBuf::from(r"C:\"), PathBuf::from)
 }
 
-/// 配置目录（users.json、用户公钥目录；config.toml 见 [`config_path`]）
+/// 配置目录（`ftp-users.json`/`sftp-users.json`、用户公钥目录；
+/// `config.toml`/`ftp.toml`/`sftp.toml` 见 [`config_path`] 及其派生路径）
 #[cfg(windows)]
 #[must_use]
 pub fn config_dir() -> PathBuf {
@@ -374,9 +376,48 @@ pub fn desktop_dir() -> PathBuf {
     home_dir().join("Desktop")
 }
 
+/// FTP 独立配置文件（与共享 `config.toml` 同目录）
 #[must_use]
-pub fn users_path() -> PathBuf {
+pub fn ftp_config_path() -> PathBuf {
+    config_path().with_file_name("ftp.toml")
+}
+
+/// SFTP 独立配置文件（与共享 `config.toml` 同目录）
+#[must_use]
+pub fn sftp_config_path() -> PathBuf {
+    config_path().with_file_name("sftp.toml")
+}
+
+/// FTP 独立用户库
+#[must_use]
+pub fn ftp_users_path() -> PathBuf {
+    config_dir().join("ftp-users.json")
+}
+
+/// SFTP 独立用户库
+#[must_use]
+pub fn sftp_users_path() -> PathBuf {
+    config_dir().join("sftp-users.json")
+}
+
+/// 旧版统一用户库（0.1.7 及以前），仅用于一次性迁移到协议独立用户库
+#[must_use]
+pub fn legacy_users_path() -> PathBuf {
     config_dir().join("users.json")
+}
+
+/// FTP 独立持久状态目录（配额、Fail2Ban 封禁清单）
+///
+/// 与 SFTP 分目录存放，避免同名用户/相同路径的统计与封禁互相覆盖。
+#[must_use]
+pub fn ftp_state_dir() -> PathBuf {
+    state_dir().join("ftp")
+}
+
+/// SFTP 独立持久状态目录（配额、Fail2Ban 封禁清单）
+#[must_use]
+pub fn sftp_state_dir() -> PathBuf {
+    state_dir().join("sftp")
 }
 
 /// SFTP 公钥认证的用户密钥目录（`<keys_dir>/<username>/authorized_keys`）
@@ -512,7 +553,12 @@ mod tests {
     #[test]
     fn test_paths_are_scoped_to_fftpd() {
         assert!(config_path().ends_with("config.toml"));
-        assert!(users_path().ends_with("users.json"));
+        assert!(ftp_config_path().ends_with("ftp.toml"));
+        assert!(sftp_config_path().ends_with("sftp.toml"));
+        assert!(ftp_users_path().ends_with("ftp-users.json"));
+        assert!(sftp_users_path().ends_with("sftp-users.json"));
+        assert!(ftp_state_dir().ends_with("ftp"));
+        assert!(sftp_state_dir().ends_with("sftp"));
         assert!(default_host_key_path().ends_with("ssh_host_ed25519_key"));
         assert!(config_dir().ends_with("fftpd"));
         assert!(http_config_path().ends_with("fftp-http.toml"));

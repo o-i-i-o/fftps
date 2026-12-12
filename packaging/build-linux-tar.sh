@@ -8,7 +8,7 @@
 # 归档内容（扁平结构，解压后执行 ./install.sh 即装）：
 #   fftpd / fftp-http
 #   install.sh / uninstall.sh（用户级安装，无需 root）
-#   config.toml / fftp-http.toml（配置模板，安装时仅首次预置）
+#   config.toml / ftp.toml / sftp.toml / fftp-http.toml（配置模板，安装时仅首次预置）
 #   fftps.desktop / fftps.svg / fftpd.service / fftp-http.service
 #   README.txt
 #
@@ -111,6 +111,8 @@ install -m 0755 "${BIN_DIR}/fftpd" "${BIN_DIR}/fftp-http" "$STAGE/"
 install -m 0755 "${PACKAGING_DIR}/linux/install.sh" "${PACKAGING_DIR}/linux/uninstall.sh" "$STAGE/"
 install -m 0644 \
     "${PACKAGING_DIR}/common/config.toml" \
+    "${PACKAGING_DIR}/common/ftp.toml" \
+    "${PACKAGING_DIR}/common/sftp.toml" \
     "${PACKAGING_DIR}/common/fftp-http.toml" \
     "${PACKAGING_DIR}/common/fftps.desktop" \
     "${PACKAGING_DIR}/common/fftps.svg" \

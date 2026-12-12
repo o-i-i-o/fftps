@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use fftp_ipc::client::parse_data;
-use fftp_ipc::protocol::{Command, ServiceTarget};
+use fftp_ipc::protocol::{Command, ConfigTarget, ServiceTarget};
 
 use crate::auth::{self, AuthedUser};
 use crate::error::{ApiError, ApiResult};
@@ -39,15 +39,21 @@ pub struct ServerStatus {
     pub sftp_running: bool,
     pub version: String,
     pub config_path: String,
-    pub users_path: String,
+    pub ftp_config_path: String,
+    pub sftp_config_path: String,
+    pub ftp_users_path: String,
+    pub sftp_users_path: String,
     pub endpoint: String,
 }
 
 /// `GetInitialState` 响应
 #[derive(Debug, Serialize, Deserialize)]
 pub struct InitialState {
-    pub config: String,
-    pub users: String,
+    pub ftp_config: String,
+    pub sftp_config: String,
+    pub logging_config: String,
+    pub ftp_users: String,
+    pub sftp_users: String,
 }
 
 /// `GetConfig`/`SaveConfig`/`GetUsers`/`SaveUsers` 响应
@@ -185,8 +191,17 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/self-shutdown", post(self_shutdown))
         .route("/api/system-service/status", get(system_service_status))
         .route("/api/system-service/{action}", post(system_service_action))
-        .route("/api/config", get(get_config).put(put_config))
-        .route("/api/users", get(get_users).put(put_users))
+        .route("/api/config/ftp", get(get_ftp_config).put(put_ftp_config))
+        .route(
+            "/api/config/sftp",
+            get(get_sftp_config).put(put_sftp_config),
+        )
+        .route(
+            "/api/config/logging",
+            get(get_logging_config).put(put_logging_config),
+        )
+        .route("/api/users/ftp", get(get_ftp_users).put(put_ftp_users))
+        .route("/api/users/sftp", get(get_sftp_users).put(put_sftp_users))
         .route("/api/user-hash", post(user_hash))
         .route(
             "/api/admin-users",
@@ -562,16 +577,21 @@ async fn system_service_action(
     })))
 }
 
-// ---------- 配置与用户 ----------
+// ---------- 配置与用户（FTP/SFTP 各自独立，日志共享） ----------
 
-/// GET /api/config → `GetConfig`
-async fn get_config(State(state): State<Arc<AppState>>) -> ApiResult<Json<TextContent>> {
-    let data = state.daemon.request(Command::GetConfig).await?;
+/// GET /api/config/ftp → `GetConfig(Ftp)`
+async fn get_ftp_config(State(state): State<Arc<AppState>>) -> ApiResult<Json<TextContent>> {
+    let data = state
+        .daemon
+        .request(Command::GetConfig {
+            which: ConfigTarget::Ftp,
+        })
+        .await?;
     Ok(Json(parse_data(data)?))
 }
 
-/// PUT /api/config，body `{"content": "..."}` → `SaveConfig`
-async fn put_config(
+/// PUT /api/config/ftp → `SaveConfig(Ftp)`
+async fn put_ftp_config(
     State(state): State<Arc<AppState>>,
     user: AuthedUser,
     Json(body): Json<TextBody>,
@@ -579,13 +599,92 @@ async fn put_config(
     let result = state
         .daemon
         .request(Command::SaveConfig {
+            which: ConfigTarget::Ftp,
             content: body.content.clone(),
         })
         .await;
     match &result {
         Ok(_) => {
             state
-                .audit(&user.0, "save_config", "config.toml", "配置已保存")
+                .audit(&user.0, "save_config", "ftp.toml", "FTP 配置已保存")
+                .await;
+        }
+        Err(e) => {
+            state
+                .audit(&user.0, "save_config_failed", "ftp.toml", &e.to_string())
+                .await;
+        }
+    }
+    Ok(Json(result?))
+}
+
+/// GET /api/config/sftp → `GetConfig(Sftp)`
+async fn get_sftp_config(State(state): State<Arc<AppState>>) -> ApiResult<Json<TextContent>> {
+    let data = state
+        .daemon
+        .request(Command::GetConfig {
+            which: ConfigTarget::Sftp,
+        })
+        .await?;
+    Ok(Json(parse_data(data)?))
+}
+
+/// PUT /api/config/sftp → `SaveConfig(Sftp)`
+async fn put_sftp_config(
+    State(state): State<Arc<AppState>>,
+    user: AuthedUser,
+    Json(body): Json<TextBody>,
+) -> ApiResult<Json<Value>> {
+    let result = state
+        .daemon
+        .request(Command::SaveConfig {
+            which: ConfigTarget::Sftp,
+            content: body.content.clone(),
+        })
+        .await;
+    match &result {
+        Ok(_) => {
+            state
+                .audit(&user.0, "save_config", "sftp.toml", "SFTP 配置已保存")
+                .await;
+        }
+        Err(e) => {
+            state
+                .audit(&user.0, "save_config_failed", "sftp.toml", &e.to_string())
+                .await;
+        }
+    }
+    Ok(Json(result?))
+}
+
+/// GET /api/config/logging → `GetConfig(Logging)`（共享 `[logging]`）
+async fn get_logging_config(State(state): State<Arc<AppState>>) -> ApiResult<Json<TextContent>> {
+    let data = state
+        .daemon
+        .request(Command::GetConfig {
+            which: ConfigTarget::Logging,
+        })
+        .await?;
+    Ok(Json(parse_data(data)?))
+}
+
+/// PUT /api/config/logging → `SaveConfig(Logging)`
+async fn put_logging_config(
+    State(state): State<Arc<AppState>>,
+    user: AuthedUser,
+    Json(body): Json<TextBody>,
+) -> ApiResult<Json<Value>> {
+    let result = state
+        .daemon
+        .request(Command::SaveConfig {
+            which: ConfigTarget::Logging,
+            content: body.content.clone(),
+        })
+        .await;
+    match &result {
+        Ok(_) => {
+            state
+                .audit(&user.0, "save_config", "config.toml", "日志配置已保存")
                 .await;
         }
         Err(e) => {
@@ -597,14 +696,19 @@ async fn put_config(
     Ok(Json(result?))
 }
 
-/// GET /api/users → `GetUsers`
-async fn get_users(State(state): State<Arc<AppState>>) -> ApiResult<Json<TextContent>> {
-    let data = state.daemon.request(Command::GetUsers).await?;
+/// GET /api/users/ftp → `GetUsers(Ftp)`
+async fn get_ftp_users(State(state): State<Arc<AppState>>) -> ApiResult<Json<TextContent>> {
+    let data = state
+        .daemon
+        .request(Command::GetUsers {
+            which: ServiceTarget::Ftp,
+        })
+        .await?;
     Ok(Json(parse_data(data)?))
 }
 
-/// PUT /api/users，body `{"content": "..."}` → `SaveUsers`
-async fn put_users(
+/// PUT /api/users/ftp → `SaveUsers(Ftp)`
+async fn put_ftp_users(
     State(state): State<Arc<AppState>>,
     user: AuthedUser,
     Json(body): Json<TextBody>,
@@ -612,18 +716,73 @@ async fn put_users(
     let result = state
         .daemon
         .request(Command::SaveUsers {
+            which: ServiceTarget::Ftp,
             content: body.content.clone(),
         })
         .await;
     match &result {
         Ok(_) => {
             state
-                .audit(&user.0, "save_users", "users.json", "用户库已保存")
+                .audit(&user.0, "save_users", "ftp-users.json", "FTP 用户库已保存")
                 .await;
         }
         Err(e) => {
             state
-                .audit(&user.0, "save_users_failed", "users.json", &e.to_string())
+                .audit(
+                    &user.0,
+                    "save_users_failed",
+                    "ftp-users.json",
+                    &e.to_string(),
+                )
+                .await;
+        }
+    }
+    Ok(Json(result?))
+}
+
+/// GET /api/users/sftp → `GetUsers(Sftp)`
+async fn get_sftp_users(State(state): State<Arc<AppState>>) -> ApiResult<Json<TextContent>> {
+    let data = state
+        .daemon
+        .request(Command::GetUsers {
+            which: ServiceTarget::Sftp,
+        })
+        .await?;
+    Ok(Json(parse_data(data)?))
+}
+
+/// PUT /api/users/sftp → `SaveUsers(Sftp)`
+async fn put_sftp_users(
+    State(state): State<Arc<AppState>>,
+    user: AuthedUser,
+    Json(body): Json<TextBody>,
+) -> ApiResult<Json<Value>> {
+    let result = state
+        .daemon
+        .request(Command::SaveUsers {
+            which: ServiceTarget::Sftp,
+            content: body.content.clone(),
+        })
+        .await;
+    match &result {
+        Ok(_) => {
+            state
+                .audit(
+                    &user.0,
+                    "save_users",
+                    "sftp-users.json",
+                    "SFTP 用户库已保存",
+                )
+                .await;
+        }
+        Err(e) => {
+            state
+                .audit(
+                    &user.0,
+                    "save_users_failed",
+                    "sftp-users.json",
+                    &e.to_string(),
+                )
                 .await;
         }
     }

@@ -11,10 +11,10 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use serde_json::Value;
 
-use fftp_common::config::Config;
+use fftp_common::config::{FtpConfigFile, SftpConfigFile, SharedConfig};
 use fftp_common::sync::MutexExt;
 use fftp_common::users::UserManager;
-use fftp_ipc::protocol::{Command, ErrorCode, ServiceAction, ServiceTarget};
+use fftp_ipc::protocol::{Command, ConfigTarget, ErrorCode, ServiceAction, ServiceTarget};
 use fftp_ipc::server::{Handler, HandlerError};
 
 use crate::dirs;
@@ -47,10 +47,10 @@ impl Handler for ControlHandler {
                 Ok(Value::Null)
             }
             // ---- 配置与用户 ----
-            Command::GetConfig => self.get_config(),
-            Command::SaveConfig { content } => self.save_config(&content).await,
-            Command::GetUsers => self.get_users().await,
-            Command::SaveUsers { content } => self.save_users(&content).await,
+            Command::GetConfig { which } => self.get_config(which),
+            Command::SaveConfig { which, content } => self.save_config(which, &content).await,
+            Command::GetUsers { which } => self.get_users(which).await,
+            Command::SaveUsers { which, content } => self.save_users(which, &content).await,
             Command::GetInitialState => self.initial_state().await,
             // ---- 目录辅助（同步文件系统操作移入阻塞线程） ----
             Command::EnsureUserDirectories => {
@@ -160,7 +160,10 @@ impl ControlHandler {
             "sftp_running": sftp_running,
             "version": env!("CARGO_PKG_VERSION"),
             "config_path": fftp_common::paths::config_path().display().to_string(),
-            "users_path": self.state.users_path.display().to_string(),
+            "ftp_config_path": fftp_common::paths::ftp_config_path().display().to_string(),
+            "sftp_config_path": fftp_common::paths::sftp_config_path().display().to_string(),
+            "ftp_users_path": self.state.ftp_users_path.display().to_string(),
+            "sftp_users_path": self.state.sftp_users_path.display().to_string(),
             "endpoint": fftp_ipc::transport::endpoint_display(),
         }))
     }
@@ -200,38 +203,180 @@ impl ControlHandler {
 
     async fn initial_state(&self) -> Result<Value, HandlerError> {
         let (ftp_running, sftp_running) = self.state.service_status().await;
-        let config = self.state.current_config();
-        let config_toml =
-            toml::to_string_pretty(&config).map_err(|e| HandlerError::internal(e.to_string()))?;
-        let users = self
-            .run_blocking(|state| read_users_content(&state.users_path))
+        let ftp_config = FtpConfigFile::from_runtime(&self.state.current_ftp_config());
+        let sftp_config = SftpConfigFile::from_runtime(&self.state.current_sftp_config());
+        let shared = SharedConfig {
+            logging: self.state.logging.live_config(),
+        };
+        let ftp_config = toml::to_string_pretty(&ftp_config)
+            .map_err(|e| HandlerError::internal(e.to_string()))?;
+        let sftp_config = toml::to_string_pretty(&sftp_config)
+            .map_err(|e| HandlerError::internal(e.to_string()))?;
+        let logging_config =
+            toml::to_string_pretty(&shared).map_err(|e| HandlerError::internal(e.to_string()))?;
+        let (ftp_users, sftp_users) = self
+            .run_blocking(|state| {
+                Ok((
+                    read_users_content(&state.ftp_users_path)?,
+                    read_users_content(&state.sftp_users_path)?,
+                ))
+            })
             .await?;
         Ok(serde_json::json!({
-            "config": config_toml,
-            "users": users,
+            "ftp_config": ftp_config,
+            "sftp_config": sftp_config,
+            "logging_config": logging_config,
+            "ftp_users": ftp_users,
+            "sftp_users": sftp_users,
             "ftp_running": ftp_running,
             "sftp_running": sftp_running,
         }))
     }
 
-    fn get_config(&self) -> Result<Value, HandlerError> {
-        let config = self.state.current_config();
-        let content =
-            toml::to_string_pretty(&config).map_err(|e| HandlerError::internal(e.to_string()))?;
+    fn get_config(&self, which: ConfigTarget) -> Result<Value, HandlerError> {
+        let content = match which {
+            ConfigTarget::Ftp => toml::to_string_pretty(&FtpConfigFile::from_runtime(
+                &self.state.current_ftp_config(),
+            )),
+            ConfigTarget::Sftp => toml::to_string_pretty(&SftpConfigFile::from_runtime(
+                &self.state.current_sftp_config(),
+            )),
+            ConfigTarget::Logging => toml::to_string_pretty(&SharedConfig {
+                logging: self.state.logging.live_config(),
+            }),
+        }
+        .map_err(|e| HandlerError::internal(e.to_string()))?;
         Ok(serde_json::json!({ "content": content }))
     }
 
-    /// 保存配置：校验 → 落盘 → 应用变更（日志参数热更新 + 在跑服务重启）
-    async fn save_config(&self, content: &str) -> Result<Value, HandlerError> {
-        // 校验失败不落盘；成功时返回规范化后的配置内容
-        let parsed: Config = toml::from_str(content)
-            .map_err(|e| HandlerError::validation(format!("配置 TOML 解析失败: {e}")))?;
+    /// 保存配置：按目标校验 → 落盘 → 应用变更（日志热更新 / 对应协议重启）
+    async fn save_config(&self, which: ConfigTarget, content: &str) -> Result<Value, HandlerError> {
+        match which {
+            ConfigTarget::Ftp => self.save_ftp_config(content).await,
+            ConfigTarget::Sftp => self.save_sftp_config(content).await,
+            ConfigTarget::Logging => self.save_logging_config(content).await,
+        }
+    }
+
+    async fn save_ftp_config(&self, content: &str) -> Result<Value, HandlerError> {
+        let parsed: FtpConfigFile = toml::from_str(content)
+            .map_err(|e| HandlerError::validation(format!("FTP 配置 TOML 解析失败: {e}")))?;
         parsed
             .validate()
             .map_err(|e| HandlerError::validation(e.to_string()))?;
 
+        let path = fftp_common::paths::ftp_config_path();
+        let runtime = parsed.to_runtime(self.state.logging.live_config());
+        let previous = self.state.current_ftp_config();
+        let to_save = parsed.clone();
+        let (path, normalized, runtime) = self
+            .run_blocking(move |_| {
+                to_save
+                    .save(&path)
+                    .map_err(|e| HandlerError::internal(format!("配置落盘失败: {e:#}")))?;
+                let normalized = toml::to_string_pretty(&to_save)
+                    .map_err(|e| HandlerError::internal(e.to_string()))?;
+                Ok((path, normalized, runtime))
+            })
+            .await?;
+
+        self.state.store_ftp_config(runtime);
+        if let Err(e) = self.state.reload_services(ServiceTarget::Ftp).await {
+            tracing::error!("FTP 配置热重载失败，回滚到旧配置: {e}");
+            self.state.store_ftp_config(previous.clone());
+            let prev_file = FtpConfigFile::from_runtime(&previous);
+            let rollback_path = path.clone();
+            if let Err(se) = self
+                .run_blocking(move |_| {
+                    prev_file
+                        .save(&rollback_path)
+                        .map_err(|e| HandlerError::internal(format!("{e:#}")))
+                })
+                .await
+            {
+                tracing::error!("回滚 FTP 配置文件落盘失败: {}", se.message);
+            }
+            if let Err(re) = self.state.reload_services(ServiceTarget::Ftp).await {
+                tracing::error!("按旧配置恢复 FTP 服务失败: {re}");
+            }
+            return Err(HandlerError::internal(format!(
+                "新配置无法使 FTP 服务重新监听，已回滚: {e}"
+            )));
+        }
+
+        if self
+            .state
+            .ftp_running
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            self.state
+                .broadcast_service_state(ServiceTarget::Ftp, ServiceAction::Reload);
+        }
+        Ok(serde_json::json!({ "content": normalized }))
+    }
+
+    async fn save_sftp_config(&self, content: &str) -> Result<Value, HandlerError> {
+        let parsed: SftpConfigFile = toml::from_str(content)
+            .map_err(|e| HandlerError::validation(format!("SFTP 配置 TOML 解析失败: {e}")))?;
+        parsed
+            .validate()
+            .map_err(|e| HandlerError::validation(e.to_string()))?;
+
+        let path = fftp_common::paths::sftp_config_path();
+        let runtime = parsed.to_runtime(self.state.logging.live_config());
+        let previous = self.state.current_sftp_config();
+        let to_save = parsed.clone();
+        let (path, normalized, runtime) = self
+            .run_blocking(move |_| {
+                to_save
+                    .save(&path)
+                    .map_err(|e| HandlerError::internal(format!("配置落盘失败: {e:#}")))?;
+                let normalized = toml::to_string_pretty(&to_save)
+                    .map_err(|e| HandlerError::internal(e.to_string()))?;
+                Ok((path, normalized, runtime))
+            })
+            .await?;
+
+        self.state.store_sftp_config(runtime);
+        if let Err(e) = self.state.reload_services(ServiceTarget::Sftp).await {
+            tracing::error!("SFTP 配置热重载失败，回滚到旧配置: {e}");
+            self.state.store_sftp_config(previous.clone());
+            let prev_file = SftpConfigFile::from_runtime(&previous);
+            let rollback_path = path.clone();
+            if let Err(se) = self
+                .run_blocking(move |_| {
+                    prev_file
+                        .save(&rollback_path)
+                        .map_err(|e| HandlerError::internal(format!("{e:#}")))
+                })
+                .await
+            {
+                tracing::error!("回滚 SFTP 配置文件落盘失败: {}", se.message);
+            }
+            if let Err(re) = self.state.reload_services(ServiceTarget::Sftp).await {
+                tracing::error!("按旧配置恢复 SFTP 服务失败: {re}");
+            }
+            return Err(HandlerError::internal(format!(
+                "新配置无法使 SFTP 服务重新监听，已回滚: {e}"
+            )));
+        }
+
+        if self
+            .state
+            .sftp_running
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            self.state
+                .broadcast_service_state(ServiceTarget::Sftp, ServiceAction::Reload);
+        }
+        Ok(serde_json::json!({ "content": normalized }))
+    }
+
+    /// 保存共享日志配置（`config.toml` 仅含 `[logging]`）
+    async fn save_logging_config(&self, content: &str) -> Result<Value, HandlerError> {
+        let parsed: SharedConfig = toml::from_str(content)
+            .map_err(|e| HandlerError::validation(format!("日志配置 TOML 解析失败: {e}")))?;
         let path = fftp_common::paths::config_path();
-        let previous = self.state.current_config();
         let to_save = parsed.clone();
         let (path, normalized) = self
             .run_blocking(move |_| {
@@ -243,89 +388,47 @@ impl ControlHandler {
                 Ok((path, normalized))
             })
             .await?;
-
-        // 热重载：配置句柄更新（日志参数同步生效）→ 在跑协议服务 stop/start
-        self.state.store_config(parsed.clone());
-        // 日志目录创建/级别切换为同步文件 IO，移入阻塞线程避免占用异步 worker
-        let new_logging = parsed.logging.clone();
-        match self
-            .run_blocking(move |state| {
-                logs::apply_logging_config(&state.logging, &new_logging)
-                    .map_err(|e| HandlerError::internal(e.message))
-            })
-            .await
-        {
-            Ok(()) => {}
-            Err(e) => tracing::error!("日志参数应用失败: {}", e.message),
-        }
-        if let Err(e) = self.state.reload_services().await {
-            // 新配置无法让服务重新监听（端口占用等）：回滚配置并尽量按旧配置恢复
-            tracing::error!("配置热重载失败，回滚到旧配置: {e}");
-            self.state.store_config(previous.clone());
-            let prev_save = previous.clone();
-            let rollback_path = path.clone();
-            if let Err(se) = self
-                .run_blocking(move |_| {
-                    prev_save
-                        .save(&rollback_path)
-                        .map_err(|e| HandlerError::internal(format!("{e:#}")))
-                })
-                .await
-            {
-                tracing::error!("回滚配置文件落盘失败: {}", se.message);
-            }
-            let prev_logging = previous.logging.clone();
-            match self
-                .run_blocking(move |state| {
-                    logs::apply_logging_config(&state.logging, &prev_logging)
-                        .map_err(|e| HandlerError::internal(e.message))
-                })
-                .await
-            {
-                Ok(()) => {}
-                Err(le) => tracing::error!("回滚日志参数失败: {}", le.message),
-            }
-            if let Err(re) = self.state.reload_services().await {
-                tracing::error!("按旧配置恢复服务失败: {re}");
-            }
-            return Err(HandlerError::internal(format!(
-                "新配置无法使服务重新监听，已回滚: {e}"
-            )));
-        }
-
-        // 热重载成功：广播状态变更事件（只重载仍在运行的服务）
-        let (ftp_on, sftp_on) = self.state.service_status().await;
-        if ftp_on || sftp_on {
-            self.state
-                .broadcast_service_state(ServiceTarget::All, ServiceAction::Reload);
-        }
-
+        let _ = path;
+        let new_logging = parsed.logging;
+        self.run_blocking(move |state| {
+            logs::apply_logging_config(&state.logging, &new_logging)
+                .map_err(|e| HandlerError::internal(e.message))
+        })
+        .await?;
         Ok(serde_json::json!({ "content": normalized }))
     }
 
-    async fn get_users(&self) -> Result<Value, HandlerError> {
+    async fn get_users(&self, which: ServiceTarget) -> Result<Value, HandlerError> {
+        let path = users_path_for(&self.state, which)?;
         let content = self
-            .run_blocking(|state| read_users_content(&state.users_path))
+            .run_blocking(move |_| read_users_content(&path))
             .await?;
         Ok(serde_json::json!({ "content": content }))
     }
 
-    /// 保存用户库：校验 → 落盘 → 共享 [`UserManager`] 热重载
-    async fn save_users(&self, content: &str) -> Result<Value, HandlerError> {
+    /// 保存用户库：校验 → 落盘 → 对应 [`UserManager`] 热重载
+    async fn save_users(&self, which: ServiceTarget, content: &str) -> Result<Value, HandlerError> {
+        let path = users_path_for(&self.state, which)?;
         // 用共享类型解析校验，非法内容不落盘
         let manager: UserManager = serde_json::from_str(content)
             .map_err(|e| HandlerError::validation(format!("用户 JSON 解析失败: {e}")))?;
         let content_owned = content.to_string();
         self.run_blocking(move |state| {
             manager
-                .save(&state.users_path)
+                .save(&path)
                 .map_err(|e| HandlerError::internal(format!("用户库落盘失败: {e:#}")))?;
 
             // 热重载：协议服务持同一共享句柄，立即按新用户生效
-            state
-                .users
+            let users = match which {
+                ServiceTarget::Ftp => &state.ftp_users,
+                ServiceTarget::Sftp => &state.sftp_users,
+                ServiceTarget::All => {
+                    return Err(HandlerError::validation("必须指定 FTP 或 SFTP 用户库"));
+                }
+            };
+            users
                 .lock_recover()
-                .reload(&state.users_path)
+                .reload(&path)
                 .map_err(|e| HandlerError::internal(format!("用户库热重载失败: {e:#}")))?;
 
             Ok(serde_json::json!({ "content": content_owned }))
@@ -334,7 +437,19 @@ impl ControlHandler {
     }
 }
 
-/// users.json 原文；文件不存在时返回空库的序列化形态
+/// 按协议目标解析用户库路径
+fn users_path_for(
+    state: &AppState,
+    which: ServiceTarget,
+) -> Result<std::path::PathBuf, HandlerError> {
+    match which {
+        ServiceTarget::Ftp => Ok(state.ftp_users_path.clone()),
+        ServiceTarget::Sftp => Ok(state.sftp_users_path.clone()),
+        ServiceTarget::All => Err(HandlerError::validation("必须指定 FTP 或 SFTP 用户库")),
+    }
+}
+
+/// 指定协议用户库原文；文件不存在时返回空库的序列化形态
 fn read_users_content(path: &Path) -> Result<String, HandlerError> {
     match std::fs::read_to_string(path) {
         Ok(content) => Ok(content),
@@ -349,14 +464,35 @@ fn read_users_content(path: &Path) -> Result<String, HandlerError> {
     }
 }
 
-/// 供 main 启动时加载配置
+/// 供 main 启动时加载共享日志配置（`config.toml`）
+///
+/// # Errors
+/// 配置读取/解析失败时返回错误
+pub fn load_shared_config() -> Result<SharedConfig> {
+    let path = fftp_common::paths::config_path();
+    SharedConfig::load(&path).with_context(|| format!("加载配置失败: {}", path.display()))
+}
+
+/// 供 main 启动时加载 FTP 配置（`ftp.toml`），并完成校验
 ///
 /// # Errors
 /// 配置读取/解析/校验失败时返回错误
-pub fn load_config() -> Result<Config> {
-    let path = fftp_common::paths::config_path();
-    let config =
-        Config::load(&path).with_context(|| format!("加载配置失败: {}", path.display()))?;
+pub fn load_ftp_config() -> Result<FtpConfigFile> {
+    let path = fftp_common::paths::ftp_config_path();
+    let config = FtpConfigFile::load(&path)
+        .with_context(|| format!("加载 FTP 配置失败: {}", path.display()))?;
+    config.validate()?;
+    Ok(config)
+}
+
+/// 供 main 启动时加载 SFTP 配置（`sftp.toml`），并完成校验
+///
+/// # Errors
+/// 配置读取/解析/校验失败时返回错误
+pub fn load_sftp_config() -> Result<SftpConfigFile> {
+    let path = fftp_common::paths::sftp_config_path();
+    let config = SftpConfigFile::load(&path)
+        .with_context(|| format!("加载 SFTP 配置失败: {}", path.display()))?;
     config.validate()?;
     Ok(config)
 }

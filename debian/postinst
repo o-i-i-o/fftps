@@ -72,6 +72,12 @@ case "$1" in
             fi
 
             seed_config "$uid" "$home_dir" /usr/share/fftpd/config.toml config.toml
+            if [ -f /usr/share/fftpd/ftp.toml ]; then
+                seed_config "$uid" "$home_dir" /usr/share/fftpd/ftp.toml ftp.toml
+            fi
+            if [ -f /usr/share/fftpd/sftp.toml ]; then
+                seed_config "$uid" "$home_dir" /usr/share/fftpd/sftp.toml sftp.toml
+            fi
             if [ -f /usr/share/fftpd/fftp-http.toml ]; then
                 seed_config "$uid" "$home_dir" /usr/share/fftpd/fftp-http.toml fftp-http.toml
             fi

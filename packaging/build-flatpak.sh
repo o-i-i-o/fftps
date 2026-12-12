@@ -98,7 +98,7 @@ build_prebuilt() {
     cp packaging/flatpak/org.fftps.Fftps.desktop "$stage/"
     cp packaging/flatpak/org.fftps.Fftps.metainfo.xml "$stage/"
     cp packaging/common/fftps.svg "$stage/"
-    cp packaging/common/config.toml packaging/common/fftp-http.toml "$stage/"
+    cp packaging/common/config.toml packaging/common/ftp.toml packaging/common/sftp.toml packaging/common/fftp-http.toml "$stage/"
 
     cat > "$stage/manifest.yml" << 'YAML'
 # 由 packaging/build-flatpak.sh -b 生成：只封装预编译二进制与静态物料
@@ -123,6 +123,8 @@ modules:
       - install -Dm644 fftps.svg /app/share/icons/hicolor/scalable/apps/org.fftps.Fftps.svg
       - install -Dm644 fftps.svg /app/share/pixmaps/fftps.svg
       - install -Dm644 config.toml /app/share/fftpd/config.toml
+      - install -Dm644 ftp.toml /app/share/fftpd/ftp.toml
+      - install -Dm644 sftp.toml /app/share/fftpd/sftp.toml
       - install -Dm644 fftp-http.toml /app/share/fftpd/fftp-http.toml
     sources:
       - type: dir

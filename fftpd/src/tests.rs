@@ -15,10 +15,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
-use fftp_common::config::{Config, LoggingConfig};
+use fftp_common::config::{Config, FtpConfigFile, LoggingConfig, SftpConfigFile, SharedConfig};
 use fftp_common::logging::{LogEntry, Logging};
 use fftp_common::users::UserManager;
-use fftp_ipc::protocol::{Command, ErrorCode, Event, ServiceTarget};
+use fftp_ipc::protocol::{Command, ConfigTarget, ErrorCode, Event, ServiceTarget};
 use fftp_ipc::server::{Handler, HandlerError};
 
 use crate::control::ControlHandler;
@@ -59,12 +59,7 @@ impl TestEnv {
         let log_dir = dir.path().join("logs");
         std::fs::create_dir_all(&log_dir).expect("创建日志目录");
 
-        let mut config = Config::default();
-        config.ftp.bind_ip = "127.0.0.1".to_string();
-        config.ftp.port = 0;
-        config.sftp.bind_ip = "127.0.0.1".to_string();
-        config.sftp.port = 0;
-        config.logging = LoggingConfig {
+        let logging_config = LoggingConfig {
             log_dir: log_dir.to_string_lossy().into_owned(),
             log_level: "info".to_string(),
             max_log_files: 5,
@@ -72,13 +67,43 @@ impl TestEnv {
             enable_json: false,
             enable_gui_logging: true,
         };
-        config
+        let shared = SharedConfig {
+            logging: logging_config.clone(),
+        };
+        shared
             .save(&fftp_common::paths::config_path())
-            .expect("落盘测试配置");
+            .expect("落盘测试共享配置");
 
-        let logging = Arc::new(Logging::new(&config.logging));
+        let mut ftp_config = Config::default();
+        ftp_config.ftp.bind_ip = "127.0.0.1".to_string();
+        ftp_config.ftp.port = 0;
+        let ftp_file = FtpConfigFile::from_runtime(&ftp_config);
+        ftp_file
+            .save(&fftp_common::paths::ftp_config_path())
+            .expect("落盘测试 FTP 配置");
+
+        let mut sftp_config = Config::default();
+        sftp_config.sftp.bind_ip = "127.0.0.1".to_string();
+        sftp_config.sftp.port = 0;
+        let sftp_file = SftpConfigFile::from_runtime(&sftp_config);
+        sftp_file
+            .save(&fftp_common::paths::sftp_config_path())
+            .expect("落盘测试 SFTP 配置");
+
+        let ftp_runtime = ftp_file.to_runtime(logging_config.clone());
+        let sftp_runtime = sftp_file.to_runtime(logging_config.clone());
+
+        let logging = Arc::new(Logging::new(&logging_config));
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        let state = AppState::new(config, UserManager::new(), logging, shutdown_tx, None);
+        let state = AppState::new(
+            ftp_runtime,
+            sftp_runtime,
+            UserManager::new(),
+            UserManager::new(),
+            logging,
+            shutdown_tx,
+            None,
+        );
         let handler = ControlHandler::new(Arc::clone(&state));
 
         Self {
@@ -150,7 +175,10 @@ async fn get_status_and_initial_state_shapes() {
         "sftp_running",
         "version",
         "config_path",
-        "users_path",
+        "ftp_config_path",
+        "sftp_config_path",
+        "ftp_users_path",
+        "sftp_users_path",
         "endpoint",
     ] {
         assert!(data.get(key).is_some(), "GetStatus 缺少字段 {key}");
@@ -163,17 +191,32 @@ async fn get_status_and_initial_state_shapes() {
         .await
         .expect("GetInitialState");
     assert!(
-        data["config"]
+        data["ftp_config"]
             .as_str()
             .is_some_and(|s| s.contains("welcome_message")),
-        "InitialState.config 应为 TOML 原文"
+        "InitialState.ftp_config 应为 TOML 原文"
     );
     assert!(
-        data["users"].as_str().is_some(),
-        "InitialState.users 应为 JSON 原文"
+        data["sftp_config"]
+            .as_str()
+            .is_some_and(|s| s.contains("max_auth_attempts")),
+        "InitialState.sftp_config 应为 TOML 原文"
+    );
+    assert!(
+        data["ftp_users"].as_str().is_some(),
+        "InitialState.ftp_users 应为 JSON 原文"
+    );
+    assert!(
+        data["sftp_users"].as_str().is_some(),
+        "InitialState.sftp_users 应为 JSON 原文"
     );
 
-    let data = env.call(Command::GetConfig).await.expect("GetConfig");
+    let data = env
+        .call(Command::GetConfig {
+            which: ConfigTarget::Ftp,
+        })
+        .await
+        .expect("GetConfig");
     assert!(
         data["content"]
             .as_str()
@@ -186,12 +229,13 @@ async fn get_status_and_initial_state_shapes() {
 #[tokio::test]
 async fn save_config_rejects_invalid_content_without_write() {
     let env = TestEnv::new();
-    let config_path = fftp_common::paths::config_path();
+    let config_path = fftp_common::paths::ftp_config_path();
     let before = std::fs::read_to_string(&config_path).expect("读取测试配置");
 
     // 非法 TOML：拒绝且不落盘
     let err = env
         .call(Command::SaveConfig {
+            which: ConfigTarget::Ftp,
             content: "not a valid toml {{{{".to_string(),
         })
         .await
@@ -199,11 +243,12 @@ async fn save_config_rejects_invalid_content_without_write() {
     assert_eq!(err.code, ErrorCode::Validation);
 
     // 语义非法：匿名访问开启但未配置主目录
-    let mut bad = env.state.current_config();
+    let mut bad = FtpConfigFile::from_runtime(&env.state.current_ftp_config());
     bad.ftp.allow_anonymous = true;
     bad.ftp.anonymous_home = String::new();
     let err = env
         .call(Command::SaveConfig {
+            which: ConfigTarget::Ftp,
             content: toml::to_string_pretty(&bad).expect("序列化"),
         })
         .await
@@ -221,11 +266,12 @@ async fn save_config_rejects_invalid_content_without_write() {
 async fn save_config_persists_and_applies() {
     let env = TestEnv::new();
 
-    let mut config = env.state.current_config();
+    let mut config = FtpConfigFile::from_runtime(&env.state.current_ftp_config());
     config.ftp.port = 2121;
     config.ftp.welcome_message = "hello-fftpd".to_string();
     let data = env
         .call(Command::SaveConfig {
+            which: ConfigTarget::Ftp,
             content: toml::to_string_pretty(&config).expect("序列化"),
         })
         .await
@@ -238,9 +284,9 @@ async fn save_config_persists_and_applies() {
     );
 
     // 内存配置热更新 + 落盘生效
-    assert_eq!(env.state.current_config().ftp.port, 2121);
-    let on_disk: Config = toml::from_str(
-        &std::fs::read_to_string(fftp_common::paths::config_path()).expect("读取落盘配置"),
+    assert_eq!(env.state.current_ftp_config().ftp.port, 2121);
+    let on_disk: FtpConfigFile = toml::from_str(
+        &std::fs::read_to_string(fftp_common::paths::ftp_config_path()).expect("读取落盘配置"),
     )
     .expect("落盘配置可解析");
     assert_eq!(on_disk.ftp.port, 2121);
@@ -252,11 +298,12 @@ async fn save_config_persists_and_applies() {
 #[tokio::test]
 async fn save_users_rejects_invalid_json() {
     let env = TestEnv::new();
-    let users_path = fftp_common::paths::users_path();
+    let users_path = fftp_common::paths::ftp_users_path();
     let before = std::fs::read_to_string(&users_path).ok();
 
     let err = env
         .call(Command::SaveUsers {
+            which: ServiceTarget::Ftp,
             content: "{ not json".to_string(),
         })
         .await
@@ -278,24 +325,96 @@ async fn save_users_persists_and_hot_reloads() {
 
     let data = env
         .call(Command::SaveUsers {
+            which: ServiceTarget::Ftp,
             content: content.clone(),
         })
         .await
         .expect("合法用户库应保存成功");
     assert_eq!(data["content"], json!(content), "应原样回显用户库内容");
 
-    assert!(fftp_common::paths::users_path().is_file(), "用户库应落盘");
     assert!(
-        env.state.users.lock_recover().get_user("alice").is_some(),
-        "共享 UserManager 应热重载到新用户"
+        fftp_common::paths::ftp_users_path().is_file(),
+        "用户库应落盘"
+    );
+    assert!(
+        env.state
+            .ftp_users
+            .lock_recover()
+            .get_user("alice")
+            .is_some(),
+        "FTP UserManager 应热重载到新用户"
     );
 
-    let data = env.call(Command::GetUsers).await.expect("GetUsers");
+    let data = env
+        .call(Command::GetUsers {
+            which: ServiceTarget::Ftp,
+        })
+        .await
+        .expect("GetUsers");
     assert!(
         data["content"]
             .as_str()
             .is_some_and(|s| s.contains("alice"))
     );
+
+    // FTP 用户库与 SFTP 完全隔离：保存后 SFTP 仍为空库/空原文。
+    assert!(
+        env.state
+            .sftp_users
+            .lock_recover()
+            .get_user("alice")
+            .is_none(),
+        "FTP 用户不得出现在 SFTP 用户库"
+    );
+    let sftp_data = env
+        .call(Command::GetUsers {
+            which: ServiceTarget::Sftp,
+        })
+        .await
+        .expect("GetUsers(Sftp)");
+    assert!(
+        !sftp_data["content"]
+            .as_str()
+            .is_some_and(|s| s.contains("alice")),
+        "SFTP 用户原文不应包含 FTP 用户"
+    );
+}
+
+#[tokio::test]
+async fn save_sftp_config_does_not_change_ftp_security() {
+    let env = TestEnv::new();
+
+    let mut sftp = SftpConfigFile::from_runtime(&env.state.current_sftp_config());
+    sftp.security.max_connections = 7;
+    sftp.security.max_connections_per_ip = 3;
+    sftp.sftp.max_auth_attempts = 9;
+    env.call(Command::SaveConfig {
+        which: ConfigTarget::Sftp,
+        content: toml::to_string_pretty(&sftp).expect("序列化"),
+    })
+    .await
+    .expect("SFTP 配置应保存成功");
+
+    assert_eq!(env.state.current_sftp_config().security.max_connections, 7);
+    assert_eq!(env.state.current_sftp_config().sftp.max_auth_attempts, 9);
+    assert_eq!(
+        env.state.current_ftp_config().security.max_connections,
+        100,
+        "SFTP 安全策略不得影响 FTP"
+    );
+    assert_eq!(
+        env.state
+            .current_ftp_config()
+            .security
+            .max_connections_per_ip,
+        10
+    );
+
+    let ftp_on_disk: FtpConfigFile = toml::from_str(
+        &std::fs::read_to_string(fftp_common::paths::ftp_config_path()).expect("读取 FTP 配置"),
+    )
+    .expect("FTP 配置可解析");
+    assert_eq!(ftp_on_disk.security.max_connections, 100);
 }
 
 // ---- 日志读取（防逃逸） ----
@@ -432,10 +551,9 @@ async fn recent_logs_returns_entries_shape() {
     assert_eq!(data["entries"].as_array().expect("entries 数组").len(), 3);
 
     // enable_gui_logging 关闭（经 apply_logging_config 生效）→ 不进缓冲语义，返回空
-    let mut config = env.state.current_config();
-    config.logging.enable_gui_logging = false;
-    env.state.store_config(config.clone());
-    logs::apply_logging_config(&env.state.logging, &config.logging).expect("应用日志参数");
+    let mut logging = env.state.logging.live_config();
+    logging.enable_gui_logging = false;
+    logs::apply_logging_config(&env.state.logging, &logging).expect("应用日志参数");
     let data = env
         .call(Command::GetRecentLogs { count: 0 })
         .await
@@ -685,7 +803,7 @@ async fn shutdown_signals_process_exit() {
 async fn ensure_user_directories_creates_missing_dirs_once() {
     let env = TestEnv::new();
     let home = env.dir.path().join("homes").join("carol");
-    *env.state.users.lock_recover() =
+    *env.state.ftp_users.lock_recover() =
         serde_json::from_str(&sample_users_json(&home)).expect("解析用户库");
 
     let data = env

@@ -7,6 +7,7 @@
 mod control;
 mod dirs;
 mod logs;
+mod migration;
 #[cfg(windows)]
 mod service_windows;
 mod state;
@@ -15,7 +16,7 @@ mod tests;
 
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use tokio::sync::{broadcast, watch};
 
 use fftp_common::config::LoggingConfig;
@@ -49,17 +50,35 @@ fn run_daemon_blocking(service_stop: Option<watch::Receiver<bool>>) -> Result<()
 
 /// 守护逻辑主体（可被前台入口与 Windows 服务入口复用）
 async fn run_daemon(service_stop: Option<watch::Receiver<bool>>) -> Result<()> {
-    // 1. 配置 + 日志设施（Logging::init 安装全局 tracing：控制台 + 日志文件 + 环形缓冲）
-    let config = control::load_config()?;
-    let logging = init_logging(&config.logging);
+    // 0. 升级迁移：旧版统一 config.toml/users.json/状态数据拆分到 FTP/SFTP。
+    //    必须在加载配置与用户库之前完成；失败时明确报错，避免静默以空库启动。
+    let migrated = migration::migrate_legacy_data().context("迁移旧版 FTP/SFTP 数据失败")?;
 
+    // 1. 共享日志配置 + 两组独立配置（FTP/SFTP）
+    let shared = control::load_shared_config()?;
+    let ftp_file = control::load_ftp_config()?;
+    let sftp_file = control::load_sftp_config()?;
+
+    let logging = init_logging(&shared.logging);
     tracing::info!("fftpd {} 启动中", env!("CARGO_PKG_VERSION"));
+    if migrated.config || migrated.users || migrated.state {
+        tracing::info!(
+            config = migrated.config,
+            users = migrated.users,
+            state = migrated.state,
+            "旧版统一数据已迁移为 FTP/SFTP 独立文件（原文件保留为 *.pre-split）"
+        );
+    }
 
-    // 2. 用户库（文件缺失时为空库）
-    let users = UserManager::load(&fftp_common::paths::users_path())?;
+    let ftp_config = ftp_file.to_runtime(shared.logging.clone());
+    let sftp_config = sftp_file.to_runtime(shared.logging.clone());
+
+    // 2. 用户库（两个协议各自独立；文件缺失时为对应空库）
+    let ftp_users = UserManager::load(&fftp_common::paths::ftp_users_path())?;
+    let sftp_users = UserManager::load(&fftp_common::paths::sftp_users_path())?;
 
     // 3. SFTP 主机密钥：空串取 paths::default_host_key_path()，首次自动生成 Ed25519
-    let host_key_path = config.sftp.resolved_host_key_path();
+    let host_key_path = sftp_config.sftp.resolved_host_key_path();
     if let Err(e) = fftp_sftp::host_key::load_or_generate_host_key(&host_key_path).await {
         // 主机密钥失败只影响 SFTP，不阻止守护进程与其余服务启动
         tracing::error!(
@@ -71,8 +90,10 @@ async fn run_daemon(service_stop: Option<watch::Receiver<bool>>) -> Result<()> {
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (events, _) = broadcast::channel(1024);
     let state = AppState::new(
-        config,
-        users,
+        ftp_config,
+        sftp_config,
+        ftp_users,
+        sftp_users,
         Arc::clone(&logging),
         shutdown_tx,
         Some(events.clone()),

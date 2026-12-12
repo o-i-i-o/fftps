@@ -8,7 +8,7 @@
 #   ~/.config/systemd/user/       fftpd.service / fftp-http.service
 #   ~/.local/share/applications/  fftps.desktop
 #   ~/.local/share/icons/...      fftps.svg
-#   ~/.config/fftpd/              config.toml / fftp-http.toml（已存在则不覆盖）
+#   ~/.config/fftpd/              config.toml / ftp.toml / sftp.toml / fftp-http.toml（已存在则不覆盖）
 #
 # 用法：
 #   ./install.sh                  # 安装并启动 fftpd
@@ -97,6 +97,8 @@ install -Dm755 "${SRC_DIR}/fftpd" "${BIN_DIR}/fftpd"
 install -Dm755 "${SRC_DIR}/fftp-http" "${BIN_DIR}/fftp-http"
 
 install -Dm644 "${SRC_DIR}/config.toml" "${SHARE_DIR}/config.toml"
+install -Dm644 "${SRC_DIR}/ftp.toml" "${SHARE_DIR}/ftp.toml"
+install -Dm644 "${SRC_DIR}/sftp.toml" "${SHARE_DIR}/sftp.toml"
 install -Dm644 "${SRC_DIR}/fftp-http.toml" "${SHARE_DIR}/fftp-http.toml"
 install -Dm644 "${SRC_DIR}/fftps.svg" "${SHARE_DIR}/fftps.svg"
 install -Dm644 "${SRC_DIR}/fftps.svg" "${ICON_DIR}/fftps.svg"
@@ -128,6 +130,8 @@ seed_config() {
 }
 
 seed_config "${SRC_DIR}/config.toml" config.toml
+seed_config "${SRC_DIR}/ftp.toml" ftp.toml
+seed_config "${SRC_DIR}/sftp.toml" sftp.toml
 seed_config "${SRC_DIR}/fftp-http.toml" fftp-http.toml
 
 # 刷新桌面数据库与图标缓存（失败不影响安装）

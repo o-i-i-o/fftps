@@ -29,8 +29,8 @@ use crate::host_key;
 /// SFTP 服务描述（尚未启动）
 ///
 /// 组装方式：[`SftpService::new`] 给出默认组件（配额/`Fail2Ban`/连接数治理
-/// 按配置与 `state_dir` 自动创建），可用 `with_*` 注入 fftpd 统一持有的
-/// 共享实例（例如与 FTP 共用同一 `Fail2Ban`）。
+/// 按配置与 [`fftp_common::paths::sftp_state_dir`] 自动创建），可用 `with_*`
+/// 注入 fftpd 为 SFTP 单独创建的实例。
 pub struct SftpService {
     config: Arc<StdRwLock<Config>>,
     user_manager: Arc<StdMutex<UserManager>>,
@@ -44,14 +44,14 @@ pub struct SftpService {
 impl SftpService {
     /// 创建 SFTP 服务描述
     ///
-    /// 默认组件：配额管理器（`state_dir` 持久化）、`Fail2Ban`（按
-    /// `security.fail2ban_*` 配置）、连接数治理（按 `security.max_connections*`）。
-    /// 组件可被 `with_*` 方法替换。
+    /// 默认组件：配额管理器（[`fftp_common::paths::sftp_state_dir`] 持久化）、
+    /// `Fail2Ban`（按 `security.fail2ban_*` 配置）、连接数治理
+    /// （按 `security.max_connections*`）。组件可被 `with_*` 方法替换。
     #[must_use]
     pub fn new(config: Arc<StdRwLock<Config>>, user_manager: Arc<StdMutex<UserManager>>) -> Self {
         let (quota_manager, fail2ban, connection_limiter) = {
             let cfg = config.read_recover();
-            let data_dir = fftp_common::paths::state_dir();
+            let data_dir = fftp_common::paths::sftp_state_dir();
             let fail2ban = if cfg.security.fail2ban_enabled {
                 Some(Arc::new(Fail2BanManager::new(&data_dir, &cfg.security)))
             } else {
@@ -82,21 +82,21 @@ impl SftpService {
         self
     }
 
-    /// 注入 `Fail2Ban` 管理器（与 fftpd 其他协议共享时使用）
+    /// 注入 `Fail2Ban` 管理器（SFTP 专属封禁状态）
     #[must_use]
     pub fn with_fail2ban(mut self, fail2ban: Arc<Fail2BanManager>) -> Self {
         self.fail2ban = Some(fail2ban);
         self
     }
 
-    /// 注入配额管理器（与 FTP 共享同一份用量统计时使用）
+    /// 注入配额管理器（SFTP 专属用量统计）
     #[must_use]
     pub fn with_quota(mut self, quota_manager: Arc<QuotaManager>) -> Self {
         self.quota_manager = quota_manager;
         self
     }
 
-    /// 注入连接数治理器（与 FTP 共享全局连接上限时使用）
+    /// 注入连接数治理器（SFTP 专属全局/单 IP 连接上限）
     #[must_use]
     pub fn with_connection_limiter(mut self, limiter: Arc<ConnectionLimiter>) -> Self {
         self.connection_limiter = Some(limiter);
@@ -136,7 +136,10 @@ impl SftpService {
                 cfg.sftp.bind_ip.clone(),
                 cfg.sftp.port,
                 cfg.sftp.resolved_host_key_path(),
-                cfg.sftp.max_auth_attempts,
+                // SSH 协议认证上限与安全策略中的登录尝试上限同时生效，取更严格者。
+                cfg.sftp
+                    .max_auth_attempts
+                    .min(cfg.security.max_login_attempts),
                 cfg.sftp.password_auth,
                 cfg.sftp.public_key_auth,
                 cfg.sftp.login_grace_time,

@@ -44,6 +44,8 @@
       <ComponentRef Id="DataDir" />
       <ComponentRef Id="LogDir" />
       <ComponentRef Id="ConfigTemplate" />
+      <ComponentRef Id="FtpTemplate" />
+      <ComponentRef Id="SftpTemplate" />
       <ComponentRef Id="HttpTemplate" />
     </Feature>
 
@@ -101,6 +103,12 @@
         </Component>
         <Component Id="ConfigTemplate" Guid="6C4B7F90-1384-4EDF-A7B6-2CA3DF4E5A67" Permanent="yes">
           <File Id="F_config" Name="config.toml" Source="$(var.ProjectRoot)/packaging/common/config.toml" KeyPath="yes" />
+        </Component>
+        <Component Id="FtpTemplate" Guid="8E6D2A41-C5B7-4F90-A3E2-6D1B9C047F28" Permanent="yes">
+          <File Id="F_ftpconfig" Name="ftp.toml" Source="$(var.ProjectRoot)/packaging/common/ftp.toml" KeyPath="yes" />
+        </Component>
+        <Component Id="SftpTemplate" Guid="B3F17C62-9A48-4D05-8E71-2C6A9D50E134" Permanent="yes">
+          <File Id="F_sftpconfig" Name="sftp.toml" Source="$(var.ProjectRoot)/packaging/common/sftp.toml" KeyPath="yes" />
         </Component>
         <Component Id="HttpTemplate" Guid="7D5C8A01-2495-4FE0-B8C7-3DB4EA5F6B78" Permanent="yes">
           <File Id="F_httpconfig" Name="fftp-http.toml" Source="$(var.ProjectRoot)/packaging/common/fftp-http.toml" KeyPath="yes" />

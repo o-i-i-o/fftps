@@ -36,7 +36,8 @@
       </div>
       <div class="nav-group">
         <div class="nav-group-title" data-i18n="nav.group.users">用户管理</div>
-        <a href="#users-fftpd" data-page="users-fftpd" data-i18n="nav.fftpdUsers">fftpd</a>
+        <a href="#users-ftp" data-page="users-ftp" data-i18n="nav.ftpUsers">FTP</a>
+        <a href="#users-sftp" data-page="users-sftp" data-i18n="nav.sftpUsers">SFTP</a>
         <a href="#users-http" data-page="users-http" data-i18n="nav.httpUsers">fftp-http</a>
       </div>
       <div class="nav-group">
@@ -89,8 +90,11 @@
             <div class="svc-row"><span class="svc-name">SFTP</span><span id="sftp-badge" class="badge off">—</span></div>
             <div class="meta-list">
               <div><label data-i18n="fileService.version">版本</label><span id="st-version">—</span></div>
-              <div><label data-i18n="fileService.configPath">配置文件</label><span id="st-config" class="mono">—</span></div>
-              <div><label data-i18n="fileService.usersPath">用户库</label><span id="st-users" class="mono">—</span></div>
+              <div><label data-i18n="fileService.sharedConfigPath">共享配置</label><span id="st-config" class="mono">—</span></div>
+              <div><label data-i18n="fileService.ftpConfigPath">FTP 配置</label><span id="st-ftp-config" class="mono">—</span></div>
+              <div><label data-i18n="fileService.sftpConfigPath">SFTP 配置</label><span id="st-sftp-config" class="mono">—</span></div>
+              <div><label data-i18n="fileService.ftpUsersPath">FTP 用户库</label><span id="st-ftp-users" class="mono">—</span></div>
+              <div><label data-i18n="fileService.sftpUsersPath">SFTP 用户库</label><span id="st-sftp-users" class="mono">—</span></div>
               <div><label data-i18n="fileService.endpoint">IPC 端点</label><span id="st-endpoint" class="mono">—</span></div>
             </div>
           </div>
@@ -389,6 +393,44 @@
           </div>
         </div>
 
+        <div class="section">
+          <div class="section-head">
+            <h2 data-i18n="config.securityTitle">安全</h2>
+            <code>[security]</code>
+            <p data-i18n="config.securitySftpHint"></p>
+          </div>
+          <div class="card">
+            <div class="field">
+              <div class="meta"><label for="cf-sftp-sec-max-conn" data-i18n="configSftp.secMaxConn">全局最大并发连接</label><p data-i18n="configSftp.secMaxConnHint"></p></div>
+              <div class="ctl"><input id="cf-sftp-sec-max-conn" type="number" min="1" step="1"></div>
+            </div>
+            <div class="field">
+              <div class="meta"><label for="cf-sftp-sec-max-conn-ip" data-i18n="configSftp.secMaxConnIp">单 IP 最大并发连接</label><p data-i18n="configSftp.secMaxConnIpHint"></p></div>
+              <div class="ctl"><input id="cf-sftp-sec-max-conn-ip" type="number" min="1" step="1"></div>
+            </div>
+            <div class="field">
+              <div class="meta"><label for="cf-sftp-sec-f2b" data-i18n="configSftp.secF2b">启用 fail2ban 封禁</label><p data-i18n="configSftp.secF2bHint"></p></div>
+              <div class="ctl"><label class="switch"><input id="cf-sftp-sec-f2b" type="checkbox"><span class="track"></span></label></div>
+            </div>
+            <div class="field">
+              <div class="meta"><label for="cf-sftp-sec-f2b-threshold" data-i18n="configSftp.secF2bThreshold">触发封禁失败次数</label><p data-i18n="configSftp.secF2bThresholdHint"></p></div>
+              <div class="ctl"><input id="cf-sftp-sec-f2b-threshold" type="number" min="1" step="1"></div>
+            </div>
+            <div class="field">
+              <div class="meta"><label for="cf-sftp-sec-f2b-time" data-i18n="configSftp.secF2bTime">封禁时长（秒）</label><p data-i18n="configSftp.secF2bTimeHint"></p></div>
+              <div class="ctl"><input id="cf-sftp-sec-f2b-time" type="number" min="1" step="1"></div>
+            </div>
+            <div class="field">
+              <div class="meta"><label for="cf-sftp-sec-f2b-find" data-i18n="configSftp.secF2bFind">失败计数窗口（秒）</label><p data-i18n="configSftp.secF2bFindHint"></p></div>
+              <div class="ctl"><input id="cf-sftp-sec-f2b-find" type="number" min="1" step="1"></div>
+            </div>
+            <div class="field">
+              <div class="meta"><label for="cf-sftp-sec-max-login" data-i18n="configSftp.secMaxLogin">最大登录尝试次数</label><p data-i18n="configSftp.secMaxLoginHint"></p></div>
+              <div class="ctl"><input id="cf-sftp-sec-max-login" type="number" min="1" step="1"></div>
+            </div>
+          </div>
+        </div>
+
         <div class="save-bar">
           <span class="hint" data-i18n="config.saveHint"></span>
           <span class="spacer"></span>
@@ -449,38 +491,74 @@
         </div>
       </section>
 
-      <!-- ==================== 用户管理 · fftpd ==================== -->
-      <section id="page-users-fftpd" class="page hidden">
+      <!-- ==================== 用户管理 · FTP ==================== -->
+      <section id="page-users-ftp" class="page hidden">
         <div class="card">
           <div class="card-head">
-            <h3 data-i18n="usersFftpd.listTitle">用户列表</h3>
-            <button id="user-add" type="button" class="btn primary" data-i18n="usersFftpd.add">添加用户</button>
+            <h3 data-i18n="usersFtp.listTitle">FTP 用户列表</h3>
+            <button id="user-add-ftp" type="button" class="btn primary" data-i18n="usersFtp.add">添加用户</button>
           </div>
-          <p class="hint" data-i18n-html="usersFftpd.hint"></p>
-          <div id="users-table" class="table-wrap">加载中…</div>
+          <p class="hint" data-i18n-html="usersFtp.hint"></p>
+          <div id="users-table-ftp" class="table-wrap">加载中…</div>
         </div>
 
         <div class="card">
-          <h3 data-i18n="usersFftpd.dirTitle">目录辅助</h3>
+          <h3 data-i18n="usersFtp.dirTitle">目录辅助</h3>
           <div class="form-actions left">
-            <button id="dirs-ensure" class="btn" data-i18n="usersFftpd.ensure">为全部用户补建主目录</button>
+            <button id="dirs-ensure-ftp" class="btn" data-i18n="usersFtp.ensure">为全部用户补建主目录</button>
           </div>
           <div class="form-grid">
-            <label><span data-i18n="usersFftpd.path">目录路径</span><input id="dirs-path" type="text" placeholder="/home/user/Desktop/user1"></label>
+            <label><span data-i18n="usersFtp.path">目录路径</span><input id="dirs-path-ftp" type="text" placeholder="/home/user/Desktop/user1"></label>
             <div class="form-actions left">
-              <button type="button" id="dirs-create" class="btn" data-i18n="usersFftpd.create">创建目录</button>
-              <button type="button" id="dirs-perms" class="btn" data-i18n="usersFftpd.perms">设置目录权限</button>
+              <button type="button" id="dirs-create-ftp" class="btn" data-i18n="usersFtp.create">创建目录</button>
+              <button type="button" id="dirs-perms-ftp" class="btn" data-i18n="usersFtp.perms">设置目录权限</button>
             </div>
           </div>
         </div>
 
         <details class="card json-card">
-          <summary data-i18n="usersFftpd.advanced">高级：编辑 users.json 原文</summary>
-          <p class="hint" data-i18n="usersFftpd.advancedHint"></p>
-          <textarea id="users-text" class="editor" spellcheck="false"></textarea>
+          <summary data-i18n="usersFtp.advanced">高级：编辑 ftp-users.json 原文</summary>
+          <p class="hint" data-i18n="usersFtp.advancedHint"></p>
+          <textarea id="users-text-ftp" class="editor" spellcheck="false"></textarea>
           <div class="form-actions">
-            <button id="users-reload" class="btn ghost" data-i18n="config.reload">重新加载</button>
-            <button id="users-save" class="btn primary" data-i18n="usersFftpd.saveUsers">保存用户库</button>
+            <button id="users-reload-ftp" class="btn ghost" data-i18n="config.reload">重新加载</button>
+            <button id="users-save-ftp" class="btn primary" data-i18n="usersFtp.saveUsers">保存用户库</button>
+          </div>
+        </details>
+      </section>
+
+      <!-- ==================== 用户管理 · SFTP ==================== -->
+      <section id="page-users-sftp" class="page hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3 data-i18n="usersSftp.listTitle">SFTP 用户列表</h3>
+            <button id="user-add-sftp" type="button" class="btn primary" data-i18n="usersSftp.add">添加用户</button>
+          </div>
+          <p class="hint" data-i18n-html="usersSftp.hint"></p>
+          <div id="users-table-sftp" class="table-wrap">加载中…</div>
+        </div>
+
+        <div class="card">
+          <h3 data-i18n="usersSftp.dirTitle">目录辅助</h3>
+          <div class="form-actions left">
+            <button id="dirs-ensure-sftp" class="btn" data-i18n="usersSftp.ensure">为全部用户补建主目录</button>
+          </div>
+          <div class="form-grid">
+            <label><span data-i18n="usersSftp.path">目录路径</span><input id="dirs-path-sftp" type="text" placeholder="/home/user/Desktop/user1"></label>
+            <div class="form-actions left">
+              <button type="button" id="dirs-create-sftp" class="btn" data-i18n="usersSftp.create">创建目录</button>
+              <button type="button" id="dirs-perms-sftp" class="btn" data-i18n="usersSftp.perms">设置目录权限</button>
+            </div>
+          </div>
+        </div>
+
+        <details class="card json-card">
+          <summary data-i18n="usersSftp.advanced">高级：编辑 sftp-users.json 原文</summary>
+          <p class="hint" data-i18n="usersSftp.advancedHint"></p>
+          <textarea id="users-text-sftp" class="editor" spellcheck="false"></textarea>
+          <div class="form-actions">
+            <button id="users-reload-sftp" class="btn ghost" data-i18n="config.reload">重新加载</button>
+            <button id="users-save-sftp" class="btn primary" data-i18n="usersSftp.saveUsers">保存用户库</button>
           </div>
         </details>
       </section>

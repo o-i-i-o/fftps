@@ -134,7 +134,10 @@ function fillIdentity(st) {
   $("whoami").textContent = state.user || "";
   $("st-version").textContent = st.version;
   $("st-config").textContent = st.config_path;
-  $("st-users").textContent = st.users_path;
+  $("st-ftp-config").textContent = st.ftp_config_path;
+  $("st-sftp-config").textContent = st.sftp_config_path;
+  $("st-ftp-users").textContent = st.ftp_users_path;
+  $("st-sftp-users").textContent = st.sftp_users_path;
   $("st-endpoint").textContent = st.endpoint;
   $("foot-version").textContent = "fftps " + st.version;
 }
@@ -191,7 +194,7 @@ $("btn-logout").addEventListener("click", async () => {
 const PAGES = [
   "file-service", "fftpd-service", "http-service",
   "config-ftp", "config-sftp", "config-http",
-  "users-fftpd", "users-http",
+  "users-ftp", "users-sftp", "users-http",
   "log-fftpd", "log-http", "filelog", "about",
 ];
 
@@ -202,7 +205,8 @@ const PAGE_META = {
   "config-ftp": { title: "page.configFtp.title", desc: "page.configFtp.desc" },
   "config-sftp": { title: "page.configSftp.title", desc: "page.configSftp.desc" },
   "config-http": { title: "page.configHttp.title", desc: "page.configHttp.desc" },
-  "users-fftpd": { title: "page.usersFftpd.title", desc: "page.usersFftpd.desc" },
+  "users-ftp": { title: "page.usersFtp.title", desc: "page.usersFtp.desc" },
+  "users-sftp": { title: "page.usersSftp.title", desc: "page.usersSftp.desc" },
   "users-http": { title: "page.usersHttp.title", desc: "page.usersHttp.desc" },
   "log-fftpd": { title: "page.logFftpd.title", desc: "page.logFftpd.desc" },
   "log-http": { title: "page.logHttp.title", desc: "page.logHttp.desc" },
@@ -239,13 +243,17 @@ function switchPage(name) {
   } else if (name === "http-service") {
     loadHttpServiceInfo();
     loadIdleStatus(false);
-  } else if (name === "config-ftp" || name === "config-sftp") {
-    loadConfigPage();
+  } else if (name === "config-ftp") {
+    loadConfigPage("ftp");
+  } else if (name === "config-sftp") {
+    loadConfigPage("sftp");
   } else if (name === "config-http") {
     loadIdleStatus();
     loadHttpServiceInfo();
-  } else if (name === "users-fftpd") {
-    loadUsers();
+  } else if (name === "users-ftp") {
+    loadUsers("ftp");
+  } else if (name === "users-sftp") {
+    loadUsers("sftp");
   } else if (name === "users-http") {
     loadAdmins();
   } else if (name === "log-fftpd") {
@@ -619,9 +627,14 @@ function connectStatusStream() {
     let payload;
     try { payload = JSON.parse(ev.data); } catch (_) { return; }
     updateServiceBadges(payload.ftp_running, payload.sftp_running);
-    if (document.querySelector("#page-config-ftp:not(.hidden), #page-config-sftp:not(.hidden)")) {
-      api("/api/config").then((r) => {
-        if (r && typeof r.content === "string") fillConfigForm(r.content);
+    if (!document.querySelector("#page-config-ftp").classList.contains("hidden")) {
+      api("/api/config/ftp").then((r) => {
+        if (r && typeof r.content === "string") fillConfigForm("ftp", r.content);
+      }).catch(() => {});
+    }
+    if (!document.querySelector("#page-config-sftp").classList.contains("hidden")) {
+      api("/api/config/sftp").then((r) => {
+        if (r && typeof r.content === "string") fillConfigForm("sftp", r.content);
       }).catch(() => {});
     }
     if (state.page === "fftpd-service" || (!payload.ftp_running && !payload.sftp_running)) loadSystemService();
@@ -1130,10 +1143,10 @@ const fopStream = createStream({
 const startFopStream = fopStream.start;
 const stopFopStream = fopStream.stop;
 
-// ---------- 配置页（config.toml 表单化 + 日志设置） ----------
+// ---------- 配置页（ftp.toml / sftp.toml 表单化 + 共享日志设置） ----------
 
 const LOG_LEVELS = ["error", "warn", "info", "debug", "trace"];
-let cfgToml = "";
+let logToml = "";
 
 // 轻量解析 config.toml：段名（如 "ftp"、"ftp.ftps"）→ { 键: 值 }
 function parseTomlSections(toml) {
@@ -1169,24 +1182,23 @@ function parseTomlValue(v) {
   return v;
 }
 
-async function loadConfigPage() {
+async function loadConfigPage(which) {
   try {
-    const content = (await api("/api/config")).content;
-    fillConfigForm(content);
-    fillLogForm(content);
+    const content = (await api("/api/config/" + which)).content;
+    fillConfigForm(which, content);
   } catch (_) { /* 离线横幅已处理 */ }
 }
 
 async function loadLogSettings() {
   try {
-    const content = (await api("/api/config")).content;
+    const content = (await api("/api/config/logging")).content;
     fillLogForm(content);
   } catch (_) { /* 离线横幅已处理 */ }
 }
 
-// 日志设置卡片（[logging]；独立保存走 /api/log-config，热生效不重启服务）
+// 日志设置卡片（共享 config.toml 的 [logging]；独立保存走 /api/log-config）
 function fillLogForm(content) {
-  cfgToml = content;
+  logToml = content;
   const lg = parseTomlSections(content)["logging"] || {};
   $("lc-dir").value = typeof lg.log_dir === "string" ? lg.log_dir : "";
   $("lc-level").value = LOG_LEVELS.includes(lg.log_level) ? lg.log_level : "info";
@@ -1218,36 +1230,49 @@ $("lc-save").addEventListener("click", async () => {
   } catch (e) { toast(errMsg(e), true); }
 });
 
-// FTP / FTPS / SFTP / 安全：表单 → TOML → SaveConfig
-function fillConfigForm(content) {
+// FTP / SFTP 各自独立配置：表单 → TOML → SaveConfig(which)
+function fillConfigForm(which, content) {
   const s = parseTomlSections(content);
-  const ftp = s["ftp"] || {}, ftps = s["ftp.ftps"] || {}, sftp = s["sftp"] || {}, sec = s["security"] || {};
   const num = (v, d) => (Number.isFinite(v) ? v : d);
   const txt = (v, d = "") => (typeof v === "string" ? v : d);
   const bool = (v, d = false) => (typeof v === "boolean" ? v : d);
   const arr = (v) => (Array.isArray(v) ? v : []);
+  const sec = s["security"] || {};
 
-  $("cf-enabled").checked = bool(ftp.enabled, true);
-  $("cf-bind-ip").value = txt(ftp.bind_ip, "0.0.0.0");
-  $("cf-port").value = num(ftp.port, 2121);
-  $("cf-welcome").value = txt(ftp.welcome_message, "Welcome to fftps");
-  $("cf-anonymous").checked = bool(ftp.allow_anonymous);
-  $("cf-anon-home").value = txt(ftp.anonymous_home);
-  $("cf-passive-lo").value = num(arr(ftp.passive_ports)[0], 50000);
-  $("cf-passive-hi").value = num(arr(ftp.passive_ports)[1], 51000);
-  $("cf-speed").value = num(ftp.max_speed_kbps, 0);
-  $("cf-masquerade").value = txt(ftp.masquerade_address);
-  $("cf-idle-timeout").value = num(ftp.idle_timeout, 15);
-  $("cf-max-sessions").value = num(ftp.max_sessions_per_user, 5);
-  $("cf-symlinks").checked = bool(ftp.allow_symlinks);
-  $("cf-allowed").value = arr(ftp.allowed_ips).join(", ");
-  $("cf-denied").value = arr(ftp.denied_ips).join(", ");
-  $("cf-root").value = txt(ftp.ftp_root);
+  if (which === "ftp") {
+    const ftp = s["ftp"] || {}, ftps = s["ftp.ftps"] || {};
+    $("cf-enabled").checked = bool(ftp.enabled, true);
+    $("cf-bind-ip").value = txt(ftp.bind_ip, "0.0.0.0");
+    $("cf-port").value = num(ftp.port, 2121);
+    $("cf-welcome").value = txt(ftp.welcome_message, "Welcome to fftps");
+    $("cf-anonymous").checked = bool(ftp.allow_anonymous);
+    $("cf-anon-home").value = txt(ftp.anonymous_home);
+    $("cf-passive-lo").value = num(arr(ftp.passive_ports)[0], 50000);
+    $("cf-passive-hi").value = num(arr(ftp.passive_ports)[1], 51000);
+    $("cf-speed").value = num(ftp.max_speed_kbps, 0);
+    $("cf-masquerade").value = txt(ftp.masquerade_address);
+    $("cf-idle-timeout").value = num(ftp.idle_timeout, 15);
+    $("cf-max-sessions").value = num(ftp.max_sessions_per_user, 5);
+    $("cf-symlinks").checked = bool(ftp.allow_symlinks);
+    $("cf-allowed").value = arr(ftp.allowed_ips).join(", ");
+    $("cf-denied").value = arr(ftp.denied_ips).join(", ");
+    $("cf-root").value = txt(ftp.ftp_root);
 
-  $("cf-ftps-enabled").checked = bool(ftps.enabled);
-  $("cf-ftps-cert").value = txt(ftps.cert_path);
-  $("cf-ftps-key").value = txt(ftps.key_path);
+    $("cf-ftps-enabled").checked = bool(ftps.enabled);
+    $("cf-ftps-cert").value = txt(ftps.cert_path);
+    $("cf-ftps-key").value = txt(ftps.key_path);
 
+    $("cf-sec-max-conn").value = num(sec.max_connections, 100);
+    $("cf-sec-max-conn-ip").value = num(sec.max_connections_per_ip, 10);
+    $("cf-sec-f2b").checked = bool(sec.fail2ban_enabled);
+    $("cf-sec-f2b-threshold").value = num(sec.fail2ban_threshold, 5);
+    $("cf-sec-f2b-time").value = num(sec.fail2ban_ban_time, 3600);
+    $("cf-sec-f2b-find").value = num(sec.fail2ban_find_time, 600);
+    $("cf-sec-max-login").value = num(sec.max_login_attempts, 5);
+    return;
+  }
+
+  const sftp = s["sftp"] || {};
   $("cf-sftp-enabled").checked = bool(sftp.enabled, true);
   $("cf-sftp-bind-ip").value = txt(sftp.bind_ip, "0.0.0.0");
   $("cf-sftp-port").value = num(sftp.port, 2222);
@@ -1265,16 +1290,16 @@ function fillConfigForm(content) {
   $("cf-sftp-allowed").value = arr(sftp.allowed_ips).join(", ");
   $("cf-sftp-denied").value = arr(sftp.denied_ips).join(", ");
 
-  $("cf-sec-max-conn").value = num(sec.max_connections, 100);
-  $("cf-sec-max-conn-ip").value = num(sec.max_connections_per_ip, 10);
-  $("cf-sec-f2b").checked = bool(sec.fail2ban_enabled);
-  $("cf-sec-f2b-threshold").value = num(sec.fail2ban_threshold, 5);
-  $("cf-sec-f2b-time").value = num(sec.fail2ban_ban_time, 3600);
-  $("cf-sec-f2b-find").value = num(sec.fail2ban_find_time, 600);
-  $("cf-sec-max-login").value = num(sec.max_login_attempts, 5);
+  $("cf-sftp-sec-max-conn").value = num(sec.max_connections, 100);
+  $("cf-sftp-sec-max-conn-ip").value = num(sec.max_connections_per_ip, 10);
+  $("cf-sftp-sec-f2b").checked = bool(sec.fail2ban_enabled);
+  $("cf-sftp-sec-f2b-threshold").value = num(sec.fail2ban_threshold, 5);
+  $("cf-sftp-sec-f2b-time").value = num(sec.fail2ban_ban_time, 3600);
+  $("cf-sftp-sec-f2b-find").value = num(sec.fail2ban_find_time, 600);
+  $("cf-sftp-sec-max-login").value = num(sec.max_login_attempts, 5);
 }
 
-function buildConfigToml() {
+function buildConfigToml(which) {
   const errs = [];
   const str = (id) => $(id).value.trim();
   const q = (s) => '"' + String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
@@ -1288,48 +1313,59 @@ function buildConfigToml() {
     return v;
   };
   const port = (id, labelKey) => reqInt(id, labelKey, 1, 65535);
+  const lines = [];
 
-  const lo = port("cf-passive-lo", "configFtp.passiveLo");
-  const hi = port("cf-passive-hi", "configFtp.passiveHi");
-  if (!errs.includes(t("configFtp.passiveLo")) && !errs.includes(t("configFtp.passiveHi")) && lo >= hi) {
-    errs.push(t("configFtp.passiveRange"));
+  const addSecurity = (prefix, labelPrefix) => {
+    lines.push("[security]");
+    lines.push(`max_connections = ${reqInt(prefix + "max-conn", labelPrefix + ".secMaxConn", 1)}`);
+    lines.push(`max_connections_per_ip = ${reqInt(prefix + "max-conn-ip", labelPrefix + ".secMaxConnIp", 1)}`);
+    lines.push(`fail2ban_enabled = ${$(prefix + "f2b").checked}`);
+    lines.push(`fail2ban_threshold = ${reqInt(prefix + "f2b-threshold", labelPrefix + ".secF2bThreshold", 1)}`);
+    lines.push(`fail2ban_ban_time = ${reqInt(prefix + "f2b-time", labelPrefix + ".secF2bTime", 1)}`);
+    lines.push(`fail2ban_find_time = ${reqInt(prefix + "f2b-find", labelPrefix + ".secF2bFind", 1)}`);
+    lines.push(`max_login_attempts = ${reqInt(prefix + "max-login", labelPrefix + ".secMaxLogin", 1)}`);
+  };
+
+  if (which === "ftp") {
+    const lo = port("cf-passive-lo", "configFtp.passiveLo");
+    const hi = port("cf-passive-hi", "configFtp.passiveHi");
+    if (!errs.includes(t("configFtp.passiveLo")) && !errs.includes(t("configFtp.passiveHi")) && lo >= hi) {
+      errs.push(t("configFtp.passiveRange"));
+    }
+    if ($("cf-anonymous").checked && str("cf-root")) {
+      errs.push(t("configFtp.anonymousRootConflict"));
+    }
+
+    lines.push("[ftp]");
+    lines.push(`enabled = ${$("cf-enabled").checked}`);
+    lines.push(`bind_ip = ${q(str("cf-bind-ip") || "0.0.0.0")}`);
+    lines.push(`port = ${port("cf-port", "configFtp.port")}`);
+    lines.push(`welcome_message = ${q(str("cf-welcome"))}`);
+    lines.push(`allow_anonymous = ${$("cf-anonymous").checked}`);
+    lines.push(`anonymous_home = ${q(str("cf-anon-home"))}`);
+    lines.push(`passive_ports = [${lo}, ${hi}]`);
+    lines.push(`max_speed_kbps = ${reqInt("cf-speed", "configFtp.speed", 0)}`);
+    lines.push(`masquerade_address = ${q(str("cf-masquerade"))}`);
+    lines.push(`idle_timeout = ${reqInt("cf-idle-timeout", "configFtp.idleTimeout", 1)}`);
+    lines.push(`ftp_root = ${q(str("cf-root"))}`);
+    lines.push(`max_sessions_per_user = ${reqInt("cf-max-sessions", "configFtp.maxSessions", 0)}`);
+    lines.push(`allow_symlinks = ${$("cf-symlinks").checked}`);
+    lines.push(`allowed_ips = [${cidrs("cf-allowed").map(q).join(", ")}]`);
+    lines.push(`denied_ips = [${cidrs("cf-denied").map(q).join(", ")}]`);
+    lines.push("");
+    lines.push("[ftp.ftps]");
+    lines.push(`enabled = ${$("cf-ftps-enabled").checked}`);
+    lines.push(`cert_path = ${q(str("cf-ftps-cert"))}`);
+    lines.push(`key_path = ${q(str("cf-ftps-key"))}`);
+    lines.push("");
+    addSecurity("cf-sec-", "configFtp");
+    return { toml: lines.join("\n") + "\n", errs };
   }
-  if ($("cf-anonymous").checked && str("cf-root")) {
-    errs.push(t("configFtp.anonymousRootConflict"));
-  }
+
   if (!$("cf-sftp-password").checked && !$("cf-sftp-pubkey").checked) {
     errs.push(t("configSftp.authRequired"));
   }
 
-  const lg = parseTomlSections(cfgToml)["logging"] || {};
-  const lgDefault = {
-    log_dir: "", log_level: "info", max_log_files: 10,
-    max_log_size: 10485760, enable_json: false, enable_gui_logging: true,
-  };
-
-  const lines = [];
-  lines.push("[ftp]");
-  lines.push(`enabled = ${$("cf-enabled").checked}`);
-  lines.push(`bind_ip = ${q(str("cf-bind-ip") || "0.0.0.0")}`);
-  lines.push(`port = ${port("cf-port", "configFtp.port")}`);
-  lines.push(`welcome_message = ${q(str("cf-welcome"))}`);
-  lines.push(`allow_anonymous = ${$("cf-anonymous").checked}`);
-  lines.push(`anonymous_home = ${q(str("cf-anon-home"))}`);
-  lines.push(`passive_ports = [${lo}, ${hi}]`);
-  lines.push(`max_speed_kbps = ${reqInt("cf-speed", "configFtp.speed", 0)}`);
-  lines.push(`masquerade_address = ${q(str("cf-masquerade"))}`);
-  lines.push(`idle_timeout = ${reqInt("cf-idle-timeout", "configFtp.idleTimeout", 1)}`);
-  lines.push(`ftp_root = ${q(str("cf-root"))}`);
-  lines.push(`max_sessions_per_user = ${reqInt("cf-max-sessions", "configFtp.maxSessions", 0)}`);
-  lines.push(`allow_symlinks = ${$("cf-symlinks").checked}`);
-  lines.push(`allowed_ips = [${cidrs("cf-allowed").map(q).join(", ")}]`);
-  lines.push(`denied_ips = [${cidrs("cf-denied").map(q).join(", ")}]`);
-  lines.push("");
-  lines.push("[ftp.ftps]");
-  lines.push(`enabled = ${$("cf-ftps-enabled").checked}`);
-  lines.push(`cert_path = ${q(str("cf-ftps-cert"))}`);
-  lines.push(`key_path = ${q(str("cf-ftps-key"))}`);
-  lines.push("");
   lines.push("[sftp]");
   lines.push(`enabled = ${$("cf-sftp-enabled").checked}`);
   lines.push(`bind_ip = ${q(str("cf-sftp-bind-ip") || "0.0.0.0")}`);
@@ -1348,80 +1384,79 @@ function buildConfigToml() {
   lines.push(`allowed_ips = [${cidrs("cf-sftp-allowed").map(q).join(", ")}]`);
   lines.push(`denied_ips = [${cidrs("cf-sftp-denied").map(q).join(", ")}]`);
   lines.push("");
-  lines.push("[security]");
-  lines.push(`max_connections = ${reqInt("cf-sec-max-conn", "configFtp.secMaxConn", 1)}`);
-  lines.push(`max_connections_per_ip = ${reqInt("cf-sec-max-conn-ip", "configFtp.secMaxConnIp", 1)}`);
-  lines.push(`fail2ban_enabled = ${$("cf-sec-f2b").checked}`);
-  lines.push(`fail2ban_threshold = ${reqInt("cf-sec-f2b-threshold", "configFtp.secF2bThreshold", 1)}`);
-  lines.push(`fail2ban_ban_time = ${reqInt("cf-sec-f2b-time", "configFtp.secF2bTime", 1)}`);
-  lines.push(`fail2ban_find_time = ${reqInt("cf-sec-f2b-find", "configFtp.secF2bFind", 1)}`);
-  lines.push(`max_login_attempts = ${reqInt("cf-sec-max-login", "configFtp.secMaxLogin", 1)}`);
-  lines.push("");
-  lines.push("[logging]");
-  for (const key of Object.keys(lgDefault)) {
-    const v = lg[key] !== undefined ? lg[key] : lgDefault[key];
-    lines.push(typeof v === "string" ? `${key} = ${q(v)}` : `${key} = ${v}`);
-  }
-
+  addSecurity("cf-sftp-sec-", "configSftp");
   return { toml: lines.join("\n") + "\n", errs };
 }
 
-async function saveConfig() {
-  const { toml, errs } = buildConfigToml();
+async function saveConfig(which) {
+  const { toml, errs } = buildConfigToml(which);
   if (errs.length) { toast(t("config.fixErrors", { errors: errs.join(t("common.listSep")) }), true); return; }
   try {
-    const res = await api("/api/config", { method: "PUT", body: { content: toml } });
+    const res = await api("/api/config/" + which, { method: "PUT", body: { content: toml } });
     if (res && typeof res.content === "string") {
-      fillConfigForm(res.content);
-      fillLogForm(res.content);
-    } else {
-      loadLogSettings();
+      fillConfigForm(which, res.content);
     }
     toast(t("config.saved"));
   } catch (e) { toast(t("config.saveFailed", { error: errMsg(e) }), true); }
 }
 
-$("config-reload").addEventListener("click", loadConfigPage);
-$("sftp-config-reload").addEventListener("click", loadConfigPage);
-$("config-save").addEventListener("click", saveConfig);
-$("sftp-config-save").addEventListener("click", saveConfig);
+$("config-reload").addEventListener("click", () => loadConfigPage("ftp"));
+$("sftp-config-reload").addEventListener("click", () => loadConfigPage("sftp"));
+$("config-save").addEventListener("click", () => saveConfig("ftp"));
+$("sftp-config-save").addEventListener("click", () => saveConfig("sftp"));
 
-// ---------- 用户（列表 + 弹窗编辑） ----------
+// ---------- 用户（FTP/SFTP 独立用户库，列表 + 弹窗编辑） ----------
 
 let usersCache = null;
 let editingUser = null;
+let usersProtocol = "ftp";
 
 const PERM_KEYS = ["can_read", "can_list", "can_write", "can_append",
   "can_mkdir", "can_rmdir", "can_delete", "can_rename"];
 
-async function loadUsers() {
+function usersNs(proto) {
+  return proto === "ftp" ? "usersFtp" : "usersSftp";
+}
+
+function usersEls(proto) {
+  return {
+    table: $("users-table-" + proto),
+    text: $("users-text-" + proto),
+  };
+}
+
+async function loadUsers(proto) {
+  usersProtocol = proto;
+  const ns = usersNs(proto);
   try {
-    const { content } = await api("/api/users");
+    const { content } = await api("/api/users/" + proto);
     usersCache = JSON.parse(content);
     if (!usersCache || typeof usersCache !== "object" || !usersCache.users ||
         typeof usersCache.users !== "object") {
       usersCache = { users: {} };
     }
     renderUsers();
-    $("users-text").value = content;
-  } catch (e) { toast(t("usersFftpd.loadFailed", { error: errMsg(e) }), true); }
+    usersEls(proto).text.value = content;
+  } catch (e) { toast(t(ns + ".loadFailed", { error: errMsg(e) }), true); }
 }
 
 function renderUsers() {
-  const wrap = $("users-table");
+  const ns = usersNs(usersProtocol);
+  const wrap = usersEls(usersProtocol).table;
+  if (!wrap || !usersCache) return;
   const users = usersCache.users;
   const names = Object.keys(users).sort((a, b) => a.localeCompare(b));
   if (!names.length) {
-    wrap.innerHTML = `<p class="hint">${escapeHtml(t("usersFftpd.empty"))}</p>`;
+    wrap.innerHTML = `<p class="hint">${escapeHtml(t(ns + ".empty"))}</p>`;
     return;
   }
   const table = document.createElement("table");
   table.className = "optable";
   table.innerHTML =
-    "<thead><tr><th data-i18n=\"usersFftpd.colName\"></th><th data-i18n=\"usersFftpd.colHome\"></th>" +
-    "<th data-i18n=\"usersFftpd.colPerms\"></th><th data-i18n=\"usersFftpd.colQuota\"></th>" +
-    "<th data-i18n=\"usersFftpd.colSpeed\"></th><th data-i18n=\"usersFftpd.colStatus\"></th>" +
-    "<th data-i18n=\"usersFftpd.colLastLogin\"></th><th data-i18n=\"usersFftpd.colActions\"></th></tr></thead>";
+    `<thead><tr><th data-i18n="${ns}.colName"></th><th data-i18n="${ns}.colHome"></th>` +
+    `<th data-i18n="${ns}.colPerms"></th><th data-i18n="${ns}.colQuota"></th>` +
+    `<th data-i18n="${ns}.colSpeed"></th><th data-i18n="${ns}.colStatus"></th>` +
+    `<th data-i18n="${ns}.colLastLogin"></th><th data-i18n="${ns}.colActions"></th></tr></thead>`;
   const tbody = document.createElement("tbody");
   for (const name of names) {
     const u = users[name];
@@ -1457,9 +1492,10 @@ function renderUsers() {
 }
 
 async function saveUsersCache() {
+  const proto = usersProtocol;
   const content = JSON.stringify(usersCache, null, 2) + "\n";
-  const res = await api("/api/users", { method: "PUT", body: { content } });
-  $("users-text").value = res && typeof res.content === "string" ? res.content : content;
+  const res = await api("/api/users/" + proto, { method: "PUT", body: { content } });
+  usersEls(proto).text.value = res && typeof res.content === "string" ? res.content : content;
 }
 
 function openUserDialog(name) {
@@ -1521,12 +1557,12 @@ function showDlgErr(msg) {
   el.classList.remove("hidden");
 }
 
-$("user-add").addEventListener("click", () => openUserDialog(null));
 $("ud-cancel").addEventListener("click", closeUserDialog);
 
 $("user-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   if (!usersCache) usersCache = { users: {} };
+  const ns = usersNs(usersProtocol);
   const name = $("ud-name").value.trim();
   const pass = $("ud-pass").value;
   const home = $("ud-home").value.trim();
@@ -1563,8 +1599,8 @@ $("user-form").addEventListener("submit", async (ev) => {
     try {
       await saveUsersCache();
       toast(editingUser
-        ? t("usersFftpd.updated", { name })
-        : t("usersFftpd.added", { name }));
+        ? t(ns + ".updated", { name })
+        : t(ns + ".added", { name }));
       closeUserDialog();
       renderUsers();
     } catch (e) {
@@ -1575,54 +1611,62 @@ $("user-form").addEventListener("submit", async (ev) => {
 });
 
 async function deleteUser(name) {
-  if (!confirm(t("usersFftpd.deleteConfirm", { name }))) return;
+  const ns = usersNs(usersProtocol);
+  if (!confirm(t(ns + ".deleteConfirm", { name }))) return;
   const backup = JSON.stringify(usersCache);
   delete usersCache.users[name];
   try {
     await saveUsersCache();
-    toast(t("usersFftpd.deleted", { name }));
+    toast(t(ns + ".deleted", { name }));
     renderUsers();
   } catch (e) {
     usersCache = JSON.parse(backup);
-    toast(t("usersFftpd.deleteFailed", { error: errMsg(e) }), true);
+    toast(t(ns + ".deleteFailed", { error: errMsg(e) }), true);
   }
 }
 
-$("users-reload").addEventListener("click", loadUsers);
-$("users-save").addEventListener("click", async () => {
+async function saveUsersRaw(proto) {
+  const ns = usersNs(proto);
   try {
-    await api("/api/users", { method: "PUT", body: { content: $("users-text").value } });
-    toast(t("usersFftpd.saved"));
-    await loadUsers();
-  } catch (e) { toast(t("usersFftpd.saveFailed", { error: errMsg(e) }), true); }
-});
+    await api("/api/users/" + proto, { method: "PUT", body: { content: usersEls(proto).text.value } });
+    toast(t(ns + ".saved"));
+    await loadUsers(proto);
+  } catch (e) { toast(t(ns + ".saveFailed", { error: errMsg(e) }), true); }
+}
 
-// ---------- 目录辅助 ----------
+// ---------- 目录辅助（两个协议共用同一套目录准备逻辑） ----------
 
-$("dirs-ensure").addEventListener("click", async () => {
-  try {
-    await api("/api/user-directories/ensure", { method: "POST" });
-    toast(t("usersFftpd.ensureDone"));
-  } catch (e) { toast(errMsg(e), true); }
-});
+for (const proto of ["ftp", "sftp"]) {
+  const ns = usersNs(proto);
+  $("user-add-" + proto).addEventListener("click", () => { usersProtocol = proto; openUserDialog(null); });
+  $("users-reload-" + proto).addEventListener("click", () => loadUsers(proto));
+  $("users-save-" + proto).addEventListener("click", () => saveUsersRaw(proto));
 
-$("dirs-create").addEventListener("click", async () => {
-  const path = $("dirs-path").value.trim();
-  if (!path) { toast(t("usersFftpd.pathRequired"), true); return; }
-  try {
-    await api("/api/user-directory", { method: "POST", body: { path } });
-    toast(t("usersFftpd.dirCreated", { path }));
-  } catch (e) { toast(errMsg(e), true); }
-});
+  $("dirs-ensure-" + proto).addEventListener("click", async () => {
+    try {
+      await api("/api/user-directories/ensure", { method: "POST" });
+      toast(t(ns + ".ensureDone"));
+    } catch (e) { toast(errMsg(e), true); }
+  });
 
-$("dirs-perms").addEventListener("click", async () => {
-  const path = $("dirs-path").value.trim();
-  if (!path) { toast(t("usersFftpd.pathRequired"), true); return; }
-  try {
-    await api("/api/directory-permissions", { method: "POST", body: { path } });
-    toast(t("usersFftpd.dirPermsDone", { path }));
-  } catch (e) { toast(errMsg(e), true); }
-});
+  $("dirs-create-" + proto).addEventListener("click", async () => {
+    const path = $("dirs-path-" + proto).value.trim();
+    if (!path) { toast(t(ns + ".pathRequired"), true); return; }
+    try {
+      await api("/api/user-directory", { method: "POST", body: { path } });
+      toast(t(ns + ".dirCreated", { path }));
+    } catch (e) { toast(errMsg(e), true); }
+  });
+
+  $("dirs-perms-" + proto).addEventListener("click", async () => {
+    const path = $("dirs-path-" + proto).value.trim();
+    if (!path) { toast(t(ns + ".pathRequired"), true); return; }
+    try {
+      await api("/api/directory-permissions", { method: "POST", body: { path } });
+      toast(t(ns + ".dirPermsDone", { path }));
+    } catch (e) { toast(errMsg(e), true); }
+  });
+}
 
 // ---------- Web 管理员账户（fftp-http 自身登录账户） ----------
 

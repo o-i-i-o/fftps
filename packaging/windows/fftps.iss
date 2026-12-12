@@ -74,6 +74,8 @@ Source: "fftp-http.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "fftp-http-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; 配置模板只首次预置；用户改过的文件在升级/重装时保留
 Source: "config.toml"; DestDir: "{commonappdata}\fftpd"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "ftp.toml"; DestDir: "{commonappdata}\fftpd"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "sftp.toml"; DestDir: "{commonappdata}\fftpd"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "fftp-http.toml"; DestDir: "{commonappdata}\fftpd"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Dirs]
