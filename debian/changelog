@@ -1,3 +1,11 @@
+fftps (0.1.6) stable; urgency=medium
+
+  * 新增 Linux 通用 tar.gz 安装包（解压后 ./install.sh，用户级安装无需 root）
+  * Release 说明按架构分组列出 deb / rpm / tar.gz / flatpak 产物
+  * RPM 升级时重启正在运行的 fftp-http，避免旧进程继续提供旧界面
+
+ -- fftps developers <developers@fftps.dev>  Sat, 12 Dec 2026 12:07:39 +0800
+
 fftps (0.1.5) stable; urgency=medium
 
   * Web 管理界面重构为侧边栏布局，新增简体中文 / 英文国际化
