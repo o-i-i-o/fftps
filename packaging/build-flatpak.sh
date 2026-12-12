@@ -19,7 +19,7 @@
 #   （源码模式另需 org.freedesktop.Sdk.Extension.rust-stable//26.08）
 #
 # 产物：dist/flatpak-repo（ostree 仓库）、
-#       dist/fftps_<版本>_<x86_64|aarch64>.flatpak（单文件 bundle）
+#       dist/fftps-<版本>-linux-<x86_64|aarch64>.flatpak（单文件 bundle）
 # 状态目录 .flatpak-builder-state 独立于默认 ~/.local/share/flatpak-builder，
 # 规避 rofiles 状态损坏问题（损坏时直接删除该目录重建即可）。
 set -eu
@@ -78,7 +78,7 @@ case "$arch" in
 esac
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
-bundle="dist/fftps_${version}_${flatpak_arch}.flatpak"
+bundle="dist/fftps-${version}-linux-${flatpak_arch}.flatpak"
 
 # 预编译模式：把二进制与 packaging 物料放进临时目录，生成简单安装清单，
 # flatpak-builder 只执行安装命令，不参与编译（编译与打包严格分离）。

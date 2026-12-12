@@ -1,9 +1,9 @@
 # fftps CI：静态检查 → 测试 → 交叉编译 → 打包 → 发布
 #
 # 产物（严格两架构）：
-#   - deb:     fftps_<ver>_amd64.deb / fftps_<ver>_arm64.deb
-#   - rpm:     fftps-<ver>-1.x86_64.rpm / fftps-<ver>-1.aarch64.rpm
-#   - flatpak: fftps_<ver>_x86_64.flatpak / fftps_<ver>_aarch64.flatpak
+#   - deb:     fftps-<ver>-linux-{x86_64,aarch64}.deb（内部 Architecture 为 amd64/arm64）
+#   - rpm:     fftps-<ver>-linux-{x86_64,aarch64}.rpm
+#   - flatpak: fftps-<ver>-linux-{x86_64,aarch64}.flatpak
 #   - linux:   fftps-<ver>-linux-{x86_64,aarch64}.tar.gz（通用版，内含 install.sh/uninstall.sh）
 #   - windows: fftps-<ver>-windows-{x64,arm64}-setup.exe（Inno 安装向导）
 #              fftps-<ver>-windows-{x64,arm64}.zip（便携版，内含 exe 与 install.bat）
@@ -580,23 +580,23 @@ jobs:
 
             GitHub 资产列表按文件名排序，下面按架构分组，便于按用途查找。所有产物由同一提交构建。
 
-            ### Linux · ARM64（deb: arm64 / rpm、flatpak、tar.gz: aarch64）
+            ### Linux · ARM64（统一 aarch64）
 
             | 格式 | 文件 | 安装 |
             | --- | --- | --- |
-            | Debian / Ubuntu | `fftps_${{ steps.version.outputs.value }}_arm64.deb` | `sudo apt install ./fftps_${{ steps.version.outputs.value }}_arm64.deb` |
-            | Fedora / RHEL | `fftps-${{ steps.version.outputs.value }}-1.aarch64.rpm` | `sudo dnf install ./fftps-${{ steps.version.outputs.value }}-1.aarch64.rpm` |
+            | Debian / Ubuntu | `fftps-${{ steps.version.outputs.value }}-linux-aarch64.deb` | `sudo apt install ./fftps-${{ steps.version.outputs.value }}-linux-aarch64.deb` |
+            | Fedora / RHEL | `fftps-${{ steps.version.outputs.value }}-linux-aarch64.rpm` | `sudo dnf install ./fftps-${{ steps.version.outputs.value }}-linux-aarch64.rpm` |
+            | Flatpak | `fftps-${{ steps.version.outputs.value }}-linux-aarch64.flatpak` | `flatpak install --user ./fftps-${{ steps.version.outputs.value }}-linux-aarch64.flatpak` |
             | 通用 tar.gz | `fftps-${{ steps.version.outputs.value }}-linux-aarch64.tar.gz` | `tar -xzf ... && ./install.sh` |
-            | Flatpak | `fftps_${{ steps.version.outputs.value }}_aarch64.flatpak` | `flatpak install --user ./fftps_${{ steps.version.outputs.value }}_aarch64.flatpak` |
 
-            ### Linux · x86_64（deb: amd64 / rpm、flatpak、tar.gz: x86_64）
+            ### Linux · x86_64
 
             | 格式 | 文件 | 安装 |
             | --- | --- | --- |
-            | Debian / Ubuntu | `fftps_${{ steps.version.outputs.value }}_amd64.deb` | `sudo apt install ./fftps_${{ steps.version.outputs.value }}_amd64.deb` |
-            | Fedora / RHEL | `fftps-${{ steps.version.outputs.value }}-1.x86_64.rpm` | `sudo dnf install ./fftps-${{ steps.version.outputs.value }}-1.x86_64.rpm` |
+            | Debian / Ubuntu | `fftps-${{ steps.version.outputs.value }}-linux-x86_64.deb` | `sudo apt install ./fftps-${{ steps.version.outputs.value }}-linux-x86_64.deb` |
+            | Fedora / RHEL | `fftps-${{ steps.version.outputs.value }}-linux-x86_64.rpm` | `sudo dnf install ./fftps-${{ steps.version.outputs.value }}-linux-x86_64.rpm` |
+            | Flatpak | `fftps-${{ steps.version.outputs.value }}-linux-x86_64.flatpak` | `flatpak install --user ./fftps-${{ steps.version.outputs.value }}-linux-x86_64.flatpak` |
             | 通用 tar.gz | `fftps-${{ steps.version.outputs.value }}-linux-x86_64.tar.gz` | `tar -xzf ... && ./install.sh` |
-            | Flatpak | `fftps_${{ steps.version.outputs.value }}_x86_64.flatpak` | `flatpak install --user ./fftps_${{ steps.version.outputs.value }}_x86_64.flatpak` |
 
             ### Windows
 

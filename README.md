@@ -28,3 +28,8 @@ dpkg-buildpackage -b -us -uc
 Linux 通用 tar.gz 解压后执行 `./install.sh`，即可以当前用户身份安装到 `~/.local`（无需 root）；
 执行 `./uninstall.sh` 卸载，`./uninstall.sh --purge` 同时删除配置。
 
+发布资产统一采用 `fftps-<version>-<platform>-<arch>.<ext>` 命名：Linux 平台为
+`fftps-<version>-linux-<x86_64|aarch64>.*`，Windows 平台为
+`fftps-<version>-windows-<x64|arm64>.*`。deb 包内部 `Architecture` 字段仍为
+`amd64` / `arm64`。
+

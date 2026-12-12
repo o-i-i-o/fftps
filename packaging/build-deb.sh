@@ -3,7 +3,7 @@
 #
 # 构建链：本脚本 → dpkg-buildpackage → debian/rules (dh) → cargo build
 # 产出统一放到 dist/：
-#   dist/fftps_<version>_<amd64|arm64>.deb
+#   dist/fftps-<version>-linux-<x86_64|aarch64>.deb（内部 Architecture 仍为 amd64/arm64）
 #
 # 版本单一来源仍是 Cargo.toml（[workspace.package].version）：
 # 本脚本负责把 Cargo.toml 版本同步进 debian/changelog 顶层条目。
@@ -182,16 +182,23 @@ build_one() {
     )
 
     mkdir -p "$OUTPUT_DIR"
-    local moved=0
-    for deb in "${PROJECT_DIR}/../fftps_${VERSION}_${dpkg_arch}.deb"; do
-        [ -f "$deb" ] || { log_error "未找到产物: $deb"; exit 1; }
-        mv "$deb" "$OUTPUT_DIR/"
-        moved=1
-    done
+    local file_arch
+    case "$dpkg_arch" in
+        amd64) file_arch=x86_64 ;;
+        arm64) file_arch=aarch64 ;;
+        *) file_arch="$dpkg_arch" ;;
+    esac
+    local deb_src="${PROJECT_DIR}/../fftps_${VERSION}_${dpkg_arch}.deb"
+    local deb_file="${OUTPUT_DIR}/fftps-${VERSION}-linux-${file_arch}.deb"
+    if [ ! -f "$deb_src" ]; then
+        log_error "未找到产物: $deb_src"
+        exit 1
+    fi
+    # 发布资产统一按平台命名（内部 Architecture 仍为 amd64/arm64）
+    mv "$deb_src" "$deb_file"
     # 清理 dpkg-buildpackage 在源码上层目录可能残留的辅助文件
     rm -f "${PROJECT_DIR}/../fftps_"*.buildinfo "${PROJECT_DIR}/../fftps_"*.changes 2>/dev/null || true
 
-    local deb_file="${OUTPUT_DIR}/fftps_${VERSION}_${dpkg_arch}.deb"
     if [ "$SKIP_LINTIAN" = false ] && command -v lintian &> /dev/null; then
         log_info "  运行 lintian 检查: ${deb_file}"
         lintian "$deb_file" || log_warning "lintian 检查发现问题，请检查上述输出"
@@ -230,8 +237,12 @@ case "$TARGET_ARCH" in
 esac
 
 echo ""
+case "$TARGET_ARCH" in
+    arm64) demo_arch=aarch64 ;;
+    *) demo_arch=x86_64 ;;
+esac
 echo "安装方法:"
-echo "  sudo apt install ${OUTPUT_DIR}/fftps_${VERSION}_$( [ "$TARGET_ARCH" = "all" ] && echo amd64 || echo "$TARGET_ARCH" ).deb"
+echo "  sudo apt install ${OUTPUT_DIR}/fftps-${VERSION}-linux-${demo_arch}.deb"
 echo "  （双架构请分别安装对应架构的包）"
 echo "安装时会为活跃桌面用户自动启用并启动 fftpd（无需 root）。"
 echo "启动 Web 管理界面: 从应用菜单打开「fftps」，或执行 fftp-http launch"

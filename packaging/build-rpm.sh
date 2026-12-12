@@ -104,5 +104,7 @@ if [ -z "$RPM_FILE" ]; then
     exit 1
 fi
 
-cp "$RPM_FILE" "$OUTPUT_DIR/"
-log_success "构建成功: ${OUTPUT_DIR}/$(basename "$RPM_FILE")"
+# 发布资产统一按平台命名（内部 NEVRA 仍由 spec 决定）
+OUT_RPM="${OUTPUT_DIR}/fftps-${VERSION}-linux-${RPM_ARCH}.rpm"
+cp "$RPM_FILE" "$OUT_RPM"
+log_success "构建成功: ${OUT_RPM}"
